@@ -657,7 +657,8 @@ export function NavigationMapView({
   if (!hasMap) {
     return (
       <div className={cn(CARD, "text-[13px] text-nori-h857b6b", className)}>
-        This robot's software does not share its map yet.
+        This robot's software is too old to share its map. The map feature needs robot software
+        v0.1.7 or later: update the robot from the Software update tile in its on-screen settings, then reconnect.
       </div>
     );
   }

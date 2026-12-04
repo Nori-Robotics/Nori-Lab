@@ -14,7 +14,7 @@ import {
 } from "@nori/sdk";
 import { cn } from "@/lib/utils";
 import {
-  fitRegion, fitViewport, formatDistance, headingOnScreen, mapToScreen, nearest, rotateAt, screenToMap,
+  fitRegion, fitViewport, formatDistance, mapProblemText, headingOnScreen, mapToScreen, nearest, rotateAt, screenToMap,
   viewCentre, wrapYaw, zoomAt, type MapViewport, type PixelRegion,
 } from "./mapViewMath";
 
@@ -229,7 +229,7 @@ export function NavigationMapView({
       } else {
         setMapProblem(result.unreachable
           ? "The robot did not send its map. Check the connection and try again."
-          : result.error || "The robot has no map to show.");
+          : mapProblemText(result.error));
       }
     } catch (error) {
       setMapProblem((error as Error).message);

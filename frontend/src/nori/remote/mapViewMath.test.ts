@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  fitRegion, fitViewport, formatDistance, headingOnScreen, mapToScreen, nearest, rotateAt, screenToMap,
+  fitRegion, fitViewport, formatDistance, mapProblemText, headingOnScreen, mapToScreen, nearest, rotateAt, screenToMap,
   zoomAt,
 } from "./mapViewMath";
 
@@ -117,5 +117,19 @@ describe("fitting the mapped part of the image", () => {
     expect(view.scale).toBe(40);                            // 20 px wide: capped at the maximum
     const loose = fitRegion(MAP, { x0: 0, y0: 0, x1: 80, y1: 60 }, 848, 648, 24);
     expect(loose).toEqual(fitViewport(MAP, 848, 648, 24));
+  });
+});
+
+describe("why the map could not be shown", () => {
+  it("explains a robot that has never been mapped", () => {
+    const raw = "[Errno 2] No such file or directory: '/home/dev/nori_maps/active.yaml'";
+    expect(mapProblemText(raw)).toMatch(/no saved map yet/);
+    expect(mapProblemText(raw)).not.toMatch(/Errno|home\/dev/);
+  });
+
+  it("keeps a message the robot already wrote for a person, and fills in an empty one", () => {
+    expect(mapProblemText("the map image is damaged")).toBe("the map image is damaged");
+    expect(mapProblemText("")).toBe("The robot has no map to show.");
+    expect(mapProblemText(undefined)).toBe("The robot has no map to show.");
   });
 });

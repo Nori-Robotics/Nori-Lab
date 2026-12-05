@@ -177,3 +177,18 @@ export function formatDistance(metres: number): string {
 export function wrapYaw(yaw: number): number {
   return Math.atan2(Math.sin(yaw), Math.cos(yaw));
 }
+
+/**
+ * Why the map could not be shown, for a person. A robot that has never been mapped answers
+ * with its operating system's words for a missing file ("[Errno 2] No such file or
+ * directory: ..."), which says nothing to someone looking at an empty page.
+ */
+export function mapProblemText(error: string | undefined): string {
+  const text = (error ?? "").trim();
+  if (!text) return "The robot has no map to show.";
+  if (/no such file or directory|errno 2|no (saved|active) map|not been mapped/i.test(text)) {
+    return "This robot has no saved map yet. Map the room first (ask the robot to explore, "
+      + "or start mapping from its screen), then try again.";
+  }
+  return text;
+}

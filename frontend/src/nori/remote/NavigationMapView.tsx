@@ -14,7 +14,7 @@ import {
 } from "@nori/sdk";
 import { cn } from "@/lib/utils";
 import {
-  fitRegion, fitViewport, formatDistance, headingOnScreen, mapToScreen, nearest, rotateAt, screenToMap,
+  fitRegion, fitViewport, formatDistance, mapProblemText, headingOnScreen, mapToScreen, nearest, rotateAt, screenToMap,
   viewCentre, wrapYaw, zoomAt, type MapViewport, type PixelRegion,
 } from "./mapViewMath";
 
@@ -229,7 +229,7 @@ export function NavigationMapView({
       } else {
         setMapProblem(result.unreachable
           ? "The robot did not send its map. Check the connection and try again."
-          : result.error || "The robot has no map to show.");
+          : mapProblemText(result.error));
       }
     } catch (error) {
       setMapProblem((error as Error).message);
@@ -657,7 +657,8 @@ export function NavigationMapView({
   if (!hasMap) {
     return (
       <div className={cn(CARD, "text-[13px] text-nori-h857b6b", className)}>
-        This robot's software does not share its map yet.
+        This robot's software is too old to share its map. The map feature needs robot software
+        v0.1.7 or later: update the robot from the Software update tile in its on-screen settings, then reconnect.
       </div>
     );
   }

@@ -12,6 +12,7 @@ export interface HarnessSnapshot {
 export interface SavedHarness {
   id: string;
   label: string;
+  created_at?: string; // ISO timestamp; older exports may omit it.
   snapshot: HarnessSnapshot;
 }
 
@@ -31,18 +32,26 @@ function parse(value: string | null, model: string): SavedHarness | null {
     if (typeof entry.id === "string" && typeof entry.label === "string" && s?.version === 1 && s.model === model
       && Number.isInteger(s.revision) && Array.isArray(s.tools) && (s.tools.length > 0 || s.interface === "codex-toolbox-v1")
       && s.tools.every((t: HarnessSnapshot["tools"][number]) =>
-        t && typeof t.name === "string" && typeof t.description === "string" && typeof t.source === "string")) return entry;
+        t && typeof t.name === "string" && typeof t.description === "string" && typeof t.source === "string")) {
+      if (typeof entry.created_at !== "string" || !Number.isFinite(Date.parse(entry.created_at))) delete entry.created_at;
+      return entry;
+    }
   } catch { /* ignore an unreadable entry */ }
   return null;
 }
 
-export function saveHarness(owner: string, id: string, label: string, snapshot: HarnessSnapshot) {
+export function saveHarness(owner: string, id: string, label: string, snapshot: HarnessSnapshot, createdAt?: string | null) {
   const key = prefix(owner, snapshot.model) + id;
   const stored = localStorage.getItem(key);
   if (stored === DELETED) return;
   const prior = parse(stored, snapshot.model);
-  if (prior && prior.snapshot.revision >= snapshot.revision) return;
-  localStorage.setItem(key, JSON.stringify({ id, label, snapshot }));
+  // A legacy entry can gain a known timestamp, including from a late task poll.
+  // Only a newly authored harness gets the local clock as a fallback.
+  let created_at = prior?.created_at ?? createdAt ?? undefined;
+  if (!prior && createdAt === undefined) created_at = new Date().toISOString();
+  const entry = prior && prior.snapshot.revision >= snapshot.revision ? prior : { id, label, snapshot };
+  if (prior && entry === prior && created_at === prior.created_at) return;
+  localStorage.setItem(key, JSON.stringify({ ...entry, created_at }));
   window.dispatchEvent(new Event(HARNESSES_CHANGED));
 }
 
@@ -50,7 +59,7 @@ export function importCodexHarness(owner: string, model: string, json: string): 
   const entry = parse(json, model);
   if (entry?.snapshot.interface !== "codex-toolbox-v1") throw new Error("Choose a Codex harness JSON exported for the selected model.");
   const id = crypto.randomUUID();
-  saveHarness(owner, id, entry.label, entry.snapshot);
+  saveHarness(owner, id, entry.label, entry.snapshot, entry.created_at ?? null);
   return id;
 }
 
@@ -88,6 +97,9 @@ export function pendingHarnessTasks(owner: string): string[] {
 }
 
 export function archiveTaskHarness(owner: string, record: TaskRecord) {
-  if (record.authored_harness) saveHarness(owner, record.task_id, record.instruction, record.authored_harness);
+  if (record.authored_harness) {
+    const createdAt = record.created == null ? undefined : new Date(record.created * 1000).toISOString();
+    saveHarness(owner, record.task_id, record.instruction, record.authored_harness, createdAt);
+  }
   if (TERMINAL.has(record.status)) localStorage.removeItem(pendingPrefix(owner) + record.task_id);
 }

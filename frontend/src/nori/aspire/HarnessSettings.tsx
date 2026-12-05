@@ -146,6 +146,9 @@ export function HarnessSettings({ settings, tune, owner, selected, onSelect, hos
                     <span className="text-muted-foreground">{entry.id.slice(0, 8)} · {entry.snapshot.tools.length} tools
                       {entry.snapshot.interface === "codex-toolbox-v1" ? " · Codex modules" : entry.snapshot.interface === "robot-sdk-v1" ? " · robot SDK" : " · legacy primitives"}
                     </span>
+                    <span className="block text-muted-foreground">{entry.created_at
+                      ? <time dateTime={entry.created_at} title={entry.created_at}>Created {new Date(entry.created_at).toLocaleString()}</time>
+                      : "Creation time unavailable"}</span>
                   </button>
                   <button type="button" aria-label={`Copy ${entry.label}`} title="Copy harness JSON"
                     className="rounded p-1.5 hover:bg-muted" onClick={() => void copyEntry(entry.id)}><Copy size={14} /></button>

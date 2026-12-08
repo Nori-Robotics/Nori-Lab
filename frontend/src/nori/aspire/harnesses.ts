@@ -16,6 +16,12 @@ export interface SavedHarness {
   snapshot: HarnessSnapshot;
 }
 
+/** The picker's name for a saved harness. Lab archives each run's harness under its goal text, so the revision is
+ * what tells apart the versions of one task. */
+export function harnessTitle(entry: SavedHarness): string {
+  return `r${entry.snapshot.revision} · ${entry.label}`;
+}
+
 export const HARNESSES_CHANGED = "nori-agent-harnesses-changed";
 // A late task-status poll may still try to archive a harness after the user deletes it.
 const DELETED = "null";

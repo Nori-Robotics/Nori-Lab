@@ -3,7 +3,7 @@ import { ChevronDown, Copy, Trash2 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/hooks/use-toast";
 import { EFFORTS, MODELS, PRIMITIVES, modelSpeeds, type AgentSettings } from "./settings";
-import { HARNESSES_CHANGED, copyHarness, deleteHarness, importCodexHarness, listHarnesses, type SavedHarness } from "./harnesses";
+import { HARNESSES_CHANGED, copyHarness, deleteHarness, harnessTitle, importCodexHarness, listHarnesses, type SavedHarness } from "./harnesses";
 
 const selectStyle = "min-w-0 max-w-full rounded border border-nori-h14131a/20 bg-transparent px-1 py-0.5";
 const labelStyle = "flex min-w-0 items-center gap-1.5";
@@ -131,9 +131,9 @@ export function HarnessSettings({ settings, tune, owner, selected, onSelect, hos
             <span>{pickerLabel}</span>
             <Popover open={open} onOpenChange={setOpen}>
               <PopoverTrigger asChild>
-                <button type="button" aria-label={`${pickerLabel}: ${selectedEntry?.label ?? emptyLabel}`}
+                <button type="button" aria-label={`${pickerLabel}: ${selectedEntry ? harnessTitle(selectedEntry) : emptyLabel}`}
                   className="flex max-w-72 items-center gap-1 rounded border px-2 py-1">
-                  <span className="truncate">{selectedEntry?.label ?? emptyLabel}</span><ChevronDown size={14} />
+                  <span className="truncate">{selectedEntry ? harnessTitle(selectedEntry) : emptyLabel}</span><ChevronDown size={14} />
                 </button>
               </PopoverTrigger>
               <PopoverContent align="start" className="max-h-80 w-96 max-w-[90vw] overflow-y-auto p-1 text-xs">
@@ -142,7 +142,7 @@ export function HarnessSettings({ settings, tune, owner, selected, onSelect, hos
                 {saved.map((entry) => <div key={entry.id} className="flex items-center border-t">
                   <button type="button" aria-pressed={selected === entry.id} onClick={() => chooseHarness(entry.id)}
                     className="min-w-0 flex-1 rounded p-1.5 text-left hover:bg-muted aria-pressed:bg-muted">
-                    <span className="block truncate">{entry.label}</span>
+                    <span className="block truncate">{harnessTitle(entry)}</span>
                     <span className="text-muted-foreground">{entry.id.slice(0, 8)} · {entry.snapshot.tools.length} tools
                       {entry.snapshot.interface === "codex-toolbox-v1" ? " · Codex modules" : entry.snapshot.interface === "robot-sdk-v1" ? " · robot SDK" : " · legacy primitives"}
                     </span>

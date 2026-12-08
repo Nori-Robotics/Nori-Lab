@@ -197,6 +197,14 @@ describe("model-built harnesses", () => {
       expect(() => taskFields(DEFAULT_SETTINGS, saved)).toThrow();
     } finally { vi.unstubAllGlobals(); }
   });
+
+  it("names each saved harness by revision so versions archived under one goal are distinguishable", async () => {
+    const { harnessTitle } = await import("./harnesses");
+    const snapshot = { version: 1 as const, interface: "codex-toolbox-v1" as const, model: "gpt-6.2-astra", tools: [] };
+    const goal = "Using your left arm, pick up the white box and put it in the white tray.";
+    expect(harnessTitle({ id: "task-a", label: goal, snapshot: { ...snapshot, revision: 3 } })).toBe(`r3 · ${goal}`);
+    expect(harnessTitle({ id: "task-b", label: goal, snapshot: { ...snapshot, revision: 7 } })).toBe(`r7 · ${goal}`);
+  });
 });
 
 it("keeps the Codex runtime separate from its billable model and preserves the task budget", () => {

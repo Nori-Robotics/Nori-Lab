@@ -1,4 +1,4 @@
-import { groupRecordings, recordingOutcome, recordingName, type RecordingGroup } from "@/nori/remote/recordingPresentation";
+import { groupRecordings, matchesOutcome, OUTCOME_FILTERS, recordingOutcome, recordingName, type OutcomeFilter, type RecordingGroup } from "@/nori/remote/recordingPresentation";
 // NORI: My Stuff — the customer's library. Everything captured, uploaded, and
 // trained, with the dataset→policy lineage the backend joins in GET /library.
 // One wide column with a Recordings / Datasets / Policies view switch (no
@@ -553,6 +553,7 @@ const MyStuff = () => {
   const [activeRef, setActiveRef] = useState<string | null>(null); // hovered policy's source
   const [reviewing, setReviewing] = useState<ReviewSource | null>(null); // dataset under review
   const [view, setView] = useState<"recordings" | "datasets" | "policies" | "sounds">("recordings"); // column view picker
+  const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>("all"); // Recordings view: show only takes with this result
   // Sound clips (soundboard phase 1). Best-effort like the other side-loads: a
   // backend without /sounds yet just shows an empty tab, never an error banner.
   const [sounds, setSounds] = useState<SoundClip[]>([]);
@@ -1400,7 +1401,33 @@ const MyStuff = () => {
 
           {view === "recordings" && (
             <>
-          {groupRecordings(robot?.bundles ?? []).map((group) => {
+          {(robot?.bundles?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Filter recordings by outcome">
+              <span className="mr-1 text-muted-foreground">Outcome</span>
+              {OUTCOME_FILTERS.map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={outcomeFilter === key}
+                  onClick={() => setOutcomeFilter(key)}
+                  className={`rounded-full border border-border px-2.5 py-0.5 transition-colors ${
+                    outcomeFilter === key ? "bg-card text-nori-h14131a shadow-soft" : "text-muted-foreground hover:text-nori-h14131a"
+                  }`}
+                >
+                  {label}{" "}
+                  <span className="[font-variant-numeric:tabular-nums]">
+                    {(robot?.bundles ?? []).filter((b) => matchesOutcome(b, key)).length}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {(robot?.bundles?.length ?? 0) > 0 && !(robot?.bundles ?? []).some((b) => matchesOutcome(b, outcomeFilter)) && (
+            <p className="rounded-[20px] border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
+              No recordings with this outcome.
+            </p>
+          )}
+          {groupRecordings((robot?.bundles ?? []).filter((b) => matchesOutcome(b, outcomeFilter))).map((group) => {
             // Render flat ONLY for a truly single-episode take. A single bundle
             // that itself holds many episodes (an older one-bundle-per-session
             // recording) still gets the expandable group header, so past

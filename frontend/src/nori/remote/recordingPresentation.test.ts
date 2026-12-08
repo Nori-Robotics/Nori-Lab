@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RawBundleEntry } from "@/nori/api/client";
-import { groupRecordings, recordingOutcome, recordingName } from "./recordingPresentation";
+import { groupRecordings, matchesOutcome, recordingOutcome, recordingName, type OutcomeFilter } from "./recordingPresentation";
 
 function take(id: string, collection: string | null, at = "2026-11-19T12:00:00Z"): RawBundleEntry {
   return { session_id: id, label: `Pick cube · ${id}`, created_at: at, status: "PROMOTED",
@@ -75,5 +75,19 @@ describe("recording presentation", () => {
     named.label = "My named take";
     named.recording_metadata!.display_name = "Automatic take name";
     expect(recordingName(named)).toBe("My named take");
+  });
+  it("filters takes by recorded outcome, with everything unresolved under other", () => {
+    const won = take("won", "group-a");
+    const lost = take("lost", "group-a");
+    lost.recording_metadata!.outcome = "failure";
+    const aborted = take("aborted", "group-a");
+    aborted.recording_metadata!.outcome = "aborted";
+    const legacy = take("legacy", null);
+    const all = [won, lost, aborted, legacy];
+    const ids = (filter: OutcomeFilter) => all.filter((b) => matchesOutcome(b, filter)).map((b) => b.session_id);
+    expect(ids("all")).toEqual(["won", "lost", "aborted", "legacy"]);
+    expect(ids("success")).toEqual(["won"]);
+    expect(ids("failure")).toEqual(["lost"]);
+    expect(ids("other")).toEqual(["aborted", "legacy"]);
   });
 });

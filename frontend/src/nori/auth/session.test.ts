@@ -1,11 +1,10 @@
 // Regression cover for the 2026-12-08 "{}" signup error.
 //
-// A user creating an account saw a form error reading exactly `{}`. The string
-// is @supabase/auth-js's fallback: `_getErrorMessage` returns
-// `JSON.stringify(body)` when the parsed error body has no `msg`/`message`/
-// `error_description`/`error` string, and that becomes AuthApiError.message.
-// These tests pin both halves: opaque messages are replaced, meaningful ones
-// are never touched.
+// A user creating an account saw a form error reading exactly `{}` (HTTP 500).
+// That string is @supabase/auth-js's fallback for ANY 5xx: handleError checks
+// the status first and stringifies the fetch Response itself, never the body,
+// and a Response stringifies to `{}`. These tests pin both halves: opaque
+// messages are replaced, meaningful ones are never touched.
 
 import { describe, expect, it } from "vitest";
 import { authErrorMessage } from "./session";
@@ -22,11 +21,19 @@ class FakeAuthApiError extends Error {
 }
 
 describe("authErrorMessage", () => {
-  it("replaces the literal {} the SDK produces for an empty error body", () => {
-    const msg = authErrorMessage(new FakeAuthApiError("{}", 401), "Sign up");
+  it("replaces the literal {} the SDK produces for a 5xx, and says it is transient", () => {
+    // The reported case: signup, HTTP 500.
+    const msg = authErrorMessage(new FakeAuthApiError("{}", 500), "Sign up");
     expect(msg).not.toBe("{}");
     expect(msg).toContain("Sign up failed");
+    expect(msg).toContain("temporarily unavailable");
+    expect(msg).toContain("HTTP 500");
+  });
+
+  it("does not call a non-5xx transient", () => {
+    const msg = authErrorMessage(new FakeAuthApiError("{}", 401), "Sign up");
     expect(msg).toContain("HTTP 401");
+    expect(msg).not.toContain("temporarily unavailable");
   });
 
   it("names the action it was given", () => {
@@ -39,6 +46,11 @@ describe("authErrorMessage", () => {
     const msg = authErrorMessage(new FakeAuthApiError("{}", 429, "over_request_rate_limit"), "Sign up");
     expect(msg).toContain("HTTP 429");
     expect(msg).toContain("over_request_rate_limit");
+  });
+
+  it("carries no instruction to report a code to us", () => {
+    const msg = authErrorMessage(new FakeAuthApiError("{}", 500), "Sign up");
+    expect(msg).not.toMatch(/send us|contact|support|this code/i);
   });
 
   it("keeps a real GoTrue message verbatim", () => {
@@ -59,15 +71,21 @@ describe("authErrorMessage", () => {
     "treats %j as opaque",
     (raw) => {
       expect(authErrorMessage(new FakeAuthApiError(raw, 400), "Sign up")).toContain(
-        "Sign up failed"
+        "could not be completed"
       );
     }
   );
 
+  it("treats status 0 as no status (the SDK uses it for a failed fetch)", () => {
+    const msg = authErrorMessage(new FakeAuthApiError("{}", 0), "Sign up");
+    expect(msg).toContain("could not be reached");
+    expect(msg).not.toContain("HTTP 0");
+  });
+
   it("falls back to a connection message when there is no status (network failure)", () => {
-    // looksLikeFetchResponse() false -> AuthRetryableFetchError with status 0,
-    // but a bare thrown non-Error has neither.
+    // looksLikeFetchResponse() false -> AuthRetryableFetchError with status 0;
+    // a status of 0 is not a real HTTP status, so it must not be printed.
     const msg = authErrorMessage({}, "Sign up");
-    expect(msg).toContain("couldn't reach the authentication service");
+    expect(msg).toContain("could not be reached");
   });
 });

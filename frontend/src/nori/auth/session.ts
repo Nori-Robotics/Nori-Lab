@@ -110,28 +110,37 @@ export function onAuthStateChange(cb: (session: Session | null) => void): () => 
 //
 // 2026-12-08: a signup attempt showed the user a form error reading exactly
 // `{}`. That string is not ours and not GoTrue's — it is @supabase/auth-js's
-// last-resort fallback. Its `_getErrorMessage` tries `msg`, `message`,
-// `error_description`, `error` on the parsed response body and, finding none of
-// them a string, returns `JSON.stringify(body)` (lib/fetch.js:17); that value
-// becomes the AuthApiError's message (lib/fetch.js:74). So an error response
-// whose JSON body is empty — a gateway rejection rather than a GoTrue one —
-// reaches the user as the two characters `{}`.
+// fallback, and it means something much more specific than it looks.
 //
-// Two things were wrong with surfacing that verbatim. It tells the user
-// nothing, and it threw away the one piece of information that WOULD have
-// identified the failure: the HTTP status, which the SDK carries on
-// AuthApiError.status but which never reached the screen. A screenshot of the
-// error was therefore undiagnosable without the project's auth logs.
+// `handleError` checks the status FIRST (lib/fetch.js:29). For 500, 501, 502,
+// 503, 504 and the Cloudflare 52x codes it throws immediately:
 //
-// So: keep any message that carries meaning, and replace the ones that do not
-// with a sentence plus the status code.
+//     throw new AuthRetryableFetchError(_getErrorMessage(error), error.status)
+//
+// `error` there is the fetch Response, NOT the parsed body — the body is never
+// read on this path. `_getErrorMessage` looks for `msg`/`message`/
+// `error_description`/`error` on it, finds none (a Response exposes only
+// non-enumerable getters), and falls back to `JSON.stringify(response)`, which
+// for a Response is `{}` (lib/fetch.js:17).
+//
+// So `{}` does not mean "the server sent an empty body". It means "the auth
+// endpoint returned 5xx", and whatever GoTrue actually said was discarded by
+// the SDK before we could see it. There is nothing to recover client-side; the
+// real message only exists in the project's Auth logs.
+//
+// Below 5xx the body IS parsed and a real message almost always survives, so
+// those must pass through untouched.
+//
+// Surfacing the raw message also threw away the one thing that identified the
+// failure: the HTTP status, which the SDK carries on the error but which never
+// reached the screen, leaving a screenshot undiagnosable.
 // ---------------------------------------------------------------------------
 
 /** Messages that are technically strings but convey nothing to a reader. */
 function isOpaque(message: string): boolean {
   const m = message.trim();
-  // `{}` and `[]` come from JSON.stringify of an empty body; `[object Object]`
-  // from a String() of one. Bare `{...}` is a stringified body we also can't show.
+  // `{}` is a stringified Response (any 5xx; see above). `[]`/`[object Object]`
+  // and any other stringified body are the same class of non-message.
   return (
     m === "" ||
     m === "{}" ||
@@ -144,25 +153,31 @@ function isOpaque(message: string): boolean {
 /**
  * A human-readable message for an error thrown by any auth call.
  *
- * `action` names what the user was trying to do ("Sign up", "Sign in") and is
- * used only in the fallback, so the sentence reads as something that happened
- * rather than as a code.
+ * `action` names what the user was attempting ("Sign up", "Sign in") and is
+ * used only in the fallback, so the sentence reads as an event rather than a
+ * code. Meaningful messages from the service are returned verbatim.
  */
 export function authErrorMessage(err: unknown, action: string): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (!isOpaque(raw)) return raw;
 
-  // Opaque. Say what we know — which is the status, when there is one.
   const status = (err as { status?: unknown })?.status;
   const code = (err as { code?: unknown })?.code;
-  const detail = [
-    typeof status === "number" ? `HTTP ${status}` : null,
+  const ref = [
+    typeof status === "number" && status > 0 ? `HTTP ${status}` : null,
     typeof code === "string" && code ? code : null,
   ]
     .filter(Boolean)
     .join(" · ");
 
-  return detail
-    ? `${action} failed — the authentication service returned an error with no message (${detail}). Please try again; if it keeps happening, send us this code.`
-    : `${action} failed — couldn't reach the authentication service. Check your connection and try again.`;
+  // No status at all means the request never reached the service.
+  if (!ref) {
+    return `${action} failed. The authentication service could not be reached. Please check your connection and try again.`;
+  }
+  // 5xx is the service's own failure and is usually transient; anything else
+  // is a rejection we simply have no text for.
+  const serverSide = typeof status === "number" && status >= 500;
+  return serverSide
+    ? `${action} failed. The authentication service is temporarily unavailable (${ref}). Please try again shortly.`
+    : `${action} could not be completed (${ref}). Please try again.`;
 }

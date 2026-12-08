@@ -104,3 +104,65 @@ export function onAuthStateChange(cb: (session: Session | null) => void): () => 
   const { data } = getSupabase().auth.onAuthStateChange((_event, session) => cb(session));
   return () => data.subscription.unsubscribe();
 }
+
+// ---------------------------------------------------------------------------
+// Turning an auth failure into something a person can act on.
+//
+// 2026-12-08: a signup attempt showed the user a form error reading exactly
+// `{}`. That string is not ours and not GoTrue's — it is @supabase/auth-js's
+// last-resort fallback. Its `_getErrorMessage` tries `msg`, `message`,
+// `error_description`, `error` on the parsed response body and, finding none of
+// them a string, returns `JSON.stringify(body)` (lib/fetch.js:17); that value
+// becomes the AuthApiError's message (lib/fetch.js:74). So an error response
+// whose JSON body is empty — a gateway rejection rather than a GoTrue one —
+// reaches the user as the two characters `{}`.
+//
+// Two things were wrong with surfacing that verbatim. It tells the user
+// nothing, and it threw away the one piece of information that WOULD have
+// identified the failure: the HTTP status, which the SDK carries on
+// AuthApiError.status but which never reached the screen. A screenshot of the
+// error was therefore undiagnosable without the project's auth logs.
+//
+// So: keep any message that carries meaning, and replace the ones that do not
+// with a sentence plus the status code.
+// ---------------------------------------------------------------------------
+
+/** Messages that are technically strings but convey nothing to a reader. */
+function isOpaque(message: string): boolean {
+  const m = message.trim();
+  // `{}` and `[]` come from JSON.stringify of an empty body; `[object Object]`
+  // from a String() of one. Bare `{...}` is a stringified body we also can't show.
+  return (
+    m === "" ||
+    m === "{}" ||
+    m === "[]" ||
+    m === "[object Object]" ||
+    (m.startsWith("{") && m.endsWith("}"))
+  );
+}
+
+/**
+ * A human-readable message for an error thrown by any auth call.
+ *
+ * `action` names what the user was trying to do ("Sign up", "Sign in") and is
+ * used only in the fallback, so the sentence reads as something that happened
+ * rather than as a code.
+ */
+export function authErrorMessage(err: unknown, action: string): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (!isOpaque(raw)) return raw;
+
+  // Opaque. Say what we know — which is the status, when there is one.
+  const status = (err as { status?: unknown })?.status;
+  const code = (err as { code?: unknown })?.code;
+  const detail = [
+    typeof status === "number" ? `HTTP ${status}` : null,
+    typeof code === "string" && code ? code : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return detail
+    ? `${action} failed — the authentication service returned an error with no message (${detail}). Please try again; if it keeps happening, send us this code.`
+    : `${action} failed — couldn't reach the authentication service. Check your connection and try again.`;
+}

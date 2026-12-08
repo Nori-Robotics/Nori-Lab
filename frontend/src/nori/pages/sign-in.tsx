@@ -13,7 +13,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AuthShell } from "@/nori/components/AuthShell";
 import { useNori } from "@/nori/NoriContext";
-import { resendConfirmation, signInWithPassword, signUp } from "@/nori/auth/session";
+import {
+  authErrorMessage,
+  resendConfirmation,
+  signInWithPassword,
+  signUp,
+} from "@/nori/auth/session";
 
 type Mode = "signin" | "signup";
 
@@ -54,7 +59,7 @@ const SignIn = () => {
         `If ${pendingConfirmEmail} still needs confirming, we've sent a new link. Check your inbox.`
       );
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : String(err));
+      setFormError(authErrorMessage(err, "Resend"));
     } finally {
       setResending(false);
     }
@@ -62,6 +67,9 @@ const SignIn = () => {
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Captured before the try: the signup branch flips `mode` to "signin" on
+    // success, so reading state in the catch would mislabel a later failure.
+    const isSignupSubmit = mode === "signup";
     setFormError(null);
     setNotice(null);
     setSubmitting(true);
@@ -82,7 +90,7 @@ const SignIn = () => {
         // navigation happens via the session effect above
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = authErrorMessage(err, isSignupSubmit ? "Sign up" : "Sign in");
       setFormError(msg);
       // Strict email verification: Supabase rejects sign-in until confirmed.
       // Surface the resend action so the user can recover.

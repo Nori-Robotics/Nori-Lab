@@ -58,6 +58,22 @@ export function recordingOutcome(b: RawBundleEntry): string | null {
   ] ?? null;
 }
 
+/** The Recordings view's outcome filter. "other" is everything without a
+ * success or failure result: aborted, discarded, unknown, and recordings with
+ * no per-take metadata (multi-episode bundles and older uploads). */
+export type OutcomeFilter = "all" | "success" | "failure" | "other";
+
+export const OUTCOME_FILTERS: readonly (readonly [OutcomeFilter, string])[] = [
+  ["all", "All"], ["success", "Succeeded"], ["failure", "Failed"], ["other", "Other"],
+];
+
+export function matchesOutcome(b: RawBundleEntry, filter: OutcomeFilter): boolean {
+  const outcome = b.recording_metadata?.outcome;
+  if (filter === "all") return true;
+  if (filter === "other") return outcome !== "success" && outcome !== "failure";
+  return outcome === filter;
+}
+
 /** Keep the API's legacy label stable for older Lab versions. Modern clients
  * display a separate generated name, while preserving owner-edited labels.
  */

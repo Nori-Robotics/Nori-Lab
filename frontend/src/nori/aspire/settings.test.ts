@@ -122,12 +122,43 @@ describe("model-built harnesses", () => {
         revision: 3, tools: [{ name: "arm", description: "arm.py", source: "def lift():\n    return 1\n" }] };
       for (const owner of ["alice", "bob"]) saveHarness(owner, id, "Pick", snapshot);
       await copyHarness("alice", snapshot.model, id);
-      expect(JSON.parse(writeText.mock.calls[0][0])).toEqual({ id, label: "Pick", snapshot });
+      const exported = JSON.parse(writeText.mock.calls[0][0]);
+      expect(exported).toEqual({ id, label: "Pick", snapshot, created_at: expect.any(String) });
+      expect(new Date(exported.created_at).toISOString()).toBe(exported.created_at);
       deleteHarness("alice", snapshot.model, id);
       saveHarness("alice", id, "Pick", { ...snapshot, revision: 4 });
       expect(listHarnesses("alice", snapshot.model, "codex")).toEqual([]);
       expect(listHarnesses("bob", snapshot.model, "codex")).toHaveLength(1);
       await expect(copyHarness("alice", snapshot.model, id)).rejects.toThrow("unavailable");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("preserves creation time across revisions and imports, and backfills legacy entries only from a known time", async () => {
+    const { archiveTaskHarness, importCodexHarness, listHarnesses, saveHarness } = await import("./harnesses");
+    const storage = Object.create({
+      getItem(this: Record<string, string>, key: string) { return this[key] ?? null; },
+      setItem(this: Record<string, string>, key: string, value: string) { this[key] = value; },
+    });
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("window", new EventTarget());
+    try {
+      const owner = "alice", model = "gpt-6.2-astra";
+      const snapshot = { version: 1, model, revision: 3, interface: "codex-toolbox-v1", tools: [] } as const;
+      const entry = { id: "older", label: "Pick", snapshot: { ...snapshot, tools: [] } };
+      const lookup = (id: string) => listHarnesses(owner, model, "codex").find((h) => h.id === id);
+      storage[`nori:agent-harness:${owner}:${model}:older`] = JSON.stringify(entry);
+      expect(lookup("older")?.created_at).toBeUndefined();
+      const legacyImport = importCodexHarness(owner, model, JSON.stringify(entry));
+      expect(lookup(legacyImport)?.created_at).toBeUndefined();
+      const created = 1733241600;
+      const iso = new Date(created * 1000).toISOString();
+      archiveTaskHarness(owner, { task_id: "older", robot: "robot", status: "running", created, instruction: "Pick",
+        authored_harness: { ...entry.snapshot, revision: 1 } });
+      expect(lookup("older")).toEqual({ ...entry, created_at: iso });
+      saveHarness(owner, "older", entry.label, { ...entry.snapshot, revision: 4 });
+      expect(lookup("older")).toMatchObject({ created_at: iso, snapshot: { revision: 4 } });
+      const imported = importCodexHarness(owner, model, JSON.stringify(lookup("older")));
+      expect(lookup(imported)?.created_at).toBe(iso);
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -165,6 +196,14 @@ describe("model-built harnesses", () => {
       expect(taskFields(settings).constraints).not.toHaveProperty("saved_harness");
       expect(() => taskFields(DEFAULT_SETTINGS, saved)).toThrow();
     } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("names each saved harness by revision so versions archived under one goal are distinguishable", async () => {
+    const { harnessTitle } = await import("./harnesses");
+    const snapshot = { version: 1 as const, interface: "codex-toolbox-v1" as const, model: "gpt-6.2-astra", tools: [] };
+    const goal = "Using your left arm, pick up the white box and put it in the white tray.";
+    expect(harnessTitle({ id: "task-a", label: goal, snapshot: { ...snapshot, revision: 3 } })).toBe(`r3 · ${goal}`);
+    expect(harnessTitle({ id: "task-b", label: goal, snapshot: { ...snapshot, revision: 7 } })).toBe(`r7 · ${goal}`);
   });
 });
 

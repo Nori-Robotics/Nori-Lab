@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { ChevronDown, Copy, Trash2 } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/hooks/use-toast";
 import { EFFORTS, MODELS, PRIMITIVES, modelSpeeds, type AgentSettings } from "./settings";
-import { HARNESSES_CHANGED, copyHarness, deleteHarness, importCodexHarness, listHarnesses, type SavedHarness } from "./harnesses";
+import { HARNESSES_CHANGED, copyHarness, deleteHarness, harnessTitle, importCodexHarness, listHarnesses, type SavedHarness } from "./harnesses";
 
 const selectStyle = "min-w-0 max-w-full rounded border border-nori-h14131a/20 bg-transparent px-1 py-0.5";
 const labelStyle = "flex min-w-0 items-center gap-1.5";
@@ -19,9 +21,12 @@ export function HarnessSettings({ settings, tune, owner, selected, onSelect, hos
   const provider = MODELS.find((m) => m.id === settings.model)!.provider;
   const models = MODELS.filter((model) => model.provider === provider);
   const speeds = modelSpeeds(settings.model);
+  const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<SavedHarness[]>([]);
   const [storageError, setStorageError] = useState(false);
   const selectedEntry = saved.find((entry) => entry.id === selected);
+  const pickerLabel = settings.iterateHarness ? "starting harness (optional)" : "local harness";
+  const emptyLabel = settings.iterateHarness ? "Start with an empty toolbox" : "Build a new harness";
   useEffect(() => {
     if (hostedHarness) return;
     function refresh() {
@@ -44,25 +49,25 @@ export function HarnessSettings({ settings, tune, owner, selected, onSelect, hos
     };
   }, [hostedHarness, owner, settings.model, settings.harness, selected, onSelect]);
 
-  async function chooseHarness(option: HTMLOptionElement) {
-    const action = option.dataset.action;
-    if (!action) {
-      onSelect(option.value);
-      return;
-    }
-    if (!owner || !selectedEntry) return;
-    if (action === "copy") {
-      try {
-        await copyHarness(owner, settings.model, selectedEntry.id);
-        toast({ title: "Harness JSON copied to clipboard." });
-      } catch {
-        toast({ title: "Could not copy the harness. Check clipboard access.", variant: "destructive" });
-      }
-      return;
-    }
-    if (!window.confirm(`Delete the local harness “${selectedEntry.label}” (${selectedEntry.id.slice(0, 8)}) from this browser?`)) return;
+  function chooseHarness(id: string) {
+    onSelect(id);
+    setOpen(false);
+  }
+
+  async function copyEntry(id: string) {
+    if (!owner) return;
     try {
-      deleteHarness(owner, settings.model, selectedEntry.id);
+      await copyHarness(owner, settings.model, id);
+      toast({ title: "Harness JSON copied to clipboard." });
+    } catch {
+      toast({ title: "Could not copy the harness. Check clipboard access.", variant: "destructive" });
+    }
+  }
+
+  function deleteEntry(entry: SavedHarness) {
+    if (!owner || !window.confirm(`Delete “${entry.label}” (${entry.id.slice(0, 8)}) from this browser?`)) return;
+    try {
+      deleteHarness(owner, settings.model, entry.id);
     } catch {
       toast({ title: "Could not delete the local harness.", variant: "destructive" });
     }
@@ -122,21 +127,37 @@ export function HarnessSettings({ settings, tune, owner, selected, onSelect, hos
             </select>
           </label>
         ) : (
-          <label className={labelStyle}>{settings.iterateHarness ? "starting harness (optional)" : "local harness"}
-            <select className={selectStyle} value={selected} onChange={(e) => void chooseHarness(e.currentTarget.selectedOptions[0])}>
-              <option value="">{settings.iterateHarness ? "Start with an empty toolbox" : "Build a new harness"}</option>
-              {saved.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.label.slice(0, 55)} · {h.id.slice(0, 8)} · {h.snapshot.tools.length} tools
-                  {h.snapshot.interface === "codex-toolbox-v1" ? " · Codex modules" : h.snapshot.interface === "robot-sdk-v1" ? " · robot SDK" : " · legacy primitives"}
-                </option>
-              ))}
-              <optgroup label="Selected harness">
-                <option value=":copy" data-action="copy" disabled={!selectedEntry}>Copy harness JSON</option>
-                <option value=":delete" data-action="delete" disabled={!selectedEntry}>Delete local harness…</option>
-              </optgroup>
-            </select>
-          </label>
+          <div className={labelStyle}>
+            <span>{pickerLabel}</span>
+            <Popover open={open} onOpenChange={setOpen}>
+              <PopoverTrigger asChild>
+                <button type="button" aria-label={`${pickerLabel}: ${selectedEntry ? harnessTitle(selectedEntry) : emptyLabel}`}
+                  className="flex max-w-72 items-center gap-1 rounded border px-2 py-1">
+                  <span className="truncate">{selectedEntry ? harnessTitle(selectedEntry) : emptyLabel}</span><ChevronDown size={14} />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="max-h-80 w-96 max-w-[90vw] overflow-y-auto p-1 text-xs">
+                <button type="button" aria-pressed={!selected} className="w-full rounded p-1.5 text-left hover:bg-muted aria-pressed:bg-muted"
+                  onClick={() => chooseHarness("")}>{emptyLabel}</button>
+                {saved.map((entry) => <div key={entry.id} className="flex items-center border-t">
+                  <button type="button" aria-pressed={selected === entry.id} onClick={() => chooseHarness(entry.id)}
+                    className="min-w-0 flex-1 rounded p-1.5 text-left hover:bg-muted aria-pressed:bg-muted">
+                    <span className="block truncate">{harnessTitle(entry)}</span>
+                    <span className="text-muted-foreground">{entry.id.slice(0, 8)} · {entry.snapshot.tools.length} tools
+                      {entry.snapshot.interface === "codex-toolbox-v1" ? " · Codex modules" : entry.snapshot.interface === "robot-sdk-v1" ? " · robot SDK" : " · legacy primitives"}
+                    </span>
+                    <span className="block text-muted-foreground">{entry.created_at
+                      ? <time dateTime={entry.created_at} title={entry.created_at}>Created {new Date(entry.created_at).toLocaleString()}</time>
+                      : "Creation time unavailable"}</span>
+                  </button>
+                  <button type="button" aria-label={`Copy ${entry.label}`} title="Copy harness JSON"
+                    className="rounded p-1.5 hover:bg-muted" onClick={() => void copyEntry(entry.id)}><Copy size={14} /></button>
+                  <button type="button" aria-label={`Delete ${entry.label}`} title="Delete harness"
+                    className="rounded p-1.5 hover:bg-muted" onClick={() => deleteEntry(entry)}><Trash2 size={14} /></button>
+                </div>)}
+              </PopoverContent>
+            </Popover>
+          </div>
         )}
         {owner && settings.iterateHarness && <label className={labelStyle}>Import harness JSON
           <input type="file" accept=".json,application/json" className="max-w-52" onChange={async (e) => {

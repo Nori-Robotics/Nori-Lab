@@ -1,89 +1,93 @@
 # Connectivity: LAN, STUN, TURN
 
-How the media/control connection is established, and what you need for each situation.
+How the connection is established, and what each situation needs. This applies to both clients.
 
-## Same LAN as the robot
+| Situation             | What happens                                                                                                                      | What you configure |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| Same LAN as the robot | Peers connect directly over local addresses.                                                                                      | Nothing            |
+| Over the internet     | The default public STUN server lets both peers find each other and connect **directly**. No traffic passes through a third party. | Nothing            |
+| Strict network        | A direct connection is impossible, so traffic needs a **TURN relay**.                                                             | TURN credentials   |
 
-Working on-site: peers connect directly via local host candidates. The STUN default is harmless
-but not even needed. **Nothing to configure.**
+Strict networks include corporate and university firewalls, hotel or co-working Wi-Fi, CGNAT
+mobile carriers and VPNs. The symptom is a session **stuck at `connecting` that never reaches
+`connected`**. Nothing is wrong with your code.
 
-## Over the internet (WAN)
+Setting up a session needs the internet even on the same LAN: with the reference Supabase
+transport, both the robot and your client must reach the signaling service. To run with no internet at all on an A3, use
+the [direct control interface](/a3/dev-interface).
 
-The default public **STUN** server lets both peers discover their public addresses and connect
-**directly** — no traffic flows through any third party, and this works on typical home and office
-networks. **This is the current default deployment mode.**
-
-## Strict networks
-
-Corporate/university firewalls, hotel or co-working Wi-Fi, CGNAT mobile carriers, VPNs: a direct
-connection can be impossible.
-
-The symptom is a session **stuck at ICE/`connecting` that never reaches `connected`** — nothing is
-wrong with your code.
-
-This is the one case that needs a **TURN relay** (`turnUrls` / `turnUser` / `turnCred`).
-
-## VPNs and overlay networks on the operator machine
+## VPNs and overlay networks on your machine
 
 If your machine runs a VPN or overlay network (Tailscale, WireGuard, a corporate VPN),
-**disable it — or exclude its interface — while driving robots.** ICE can nominate the
-tunnel path even when you and the robot share a desk on the same LAN, and the tunnel's
-small MTU silently drops the protocol's larger messages.
+**disable it, or exclude its interface, while driving robots.** The connection can pick the
+tunnel path even when you and the robot share a LAN, and the tunnel's small MTU silently drops
+the protocol's larger messages.
 
-The symptom is distinctive and easy to misread as an SDK bug: the session **connects and
-shows video, but the handshake never completes** — no robot descriptor arrives, telemetry
-is absent or sparse, and commands appear ignored. Nothing is wrong with your code.
+The symptom is easy to misread as an SDK bug: the session **connects and shows video, but the
+handshake never completes**. No robot descriptor arrives, telemetry is absent or sparse, and
+commands appear ignored.
 
-The SDK defends the other direction (it will not report a tunnel path as `lan`, so the
-robot keeps the forgiving WAN watchdog profile), but it cannot re-route ICE for you.
+Neither SDK reports a tunnel path as `lan`, so the robot keeps the more forgiving WAN watchdog
+profile. They cannot re-route the connection for you.
 
 ## TURN credentials are minted per session
 
-The Nori backend runs a coturn relay on a shared secret and **mints short-lived credentials at
-session start** for a signed-in operator:
+The Nori backend mints short-lived relay credentials for a signed-in operator:
 
 ```
 GET /api/v1/turn/credentials     (Authorization: Bearer <your Supabase JWT>)
   -> { urls, username, credential, ttl }
 ```
 
-The Nori app does this for you on every connect and passes the result straight into
-`RemoteTeleop`. If you're building your own client, fetch the same endpoint with the account's
-JWT and pass the three values through.
+Fetch them at session start and pass them through:
 
-The endpoint requires a provisioned-customer JWT and **401s anonymously**, so an anonymous session
-(an open dev room on the LAN) simply stays on STUN — which is what it wants anyway.
+::: code-group
 
-::: warning A hand-typed static TURN credential will be rejected
-The relay is on `use-auth-secret`, so credentials are time-bound and derived. A fixed
-username/password pair will not authenticate — fetch them per session, don't hardcode.
-:::
+```python [Python]
+robot = RemoteTeleop(
+    signaling,
+    turn_urls=creds["urls"],
+    turn_user=creds["username"],
+    turn_credential=creds["credential"],
+)
+```
 
-Passing the values explicitly:
-
-```ts
+```ts [TypeScript]
 const teleop = new RemoteTeleop({
   /* ...options as usual... */
-  turnUrls: [TURN_URL],
-  turnUser: TURN_USER,
-  turnCred: TURN_CRED,
+  turnUrls: creds.urls,
+  turnUser: creds.username,
+  turnCred: creds.credential,
   forceRelay: false, // true forces ALL traffic through the relay
 });
 ```
 
-`forceRelay: true` is useful to _verify_ the TURN path is working — not something to leave on.
-
-::: tip Privacy
-A relay never sees your media in the clear. WebRTC is DTLS-SRTP end-to-end encrypted; a TURN
-server only ever observes IPs and traffic volume.
 :::
 
-## Camera frames over the LAN, without a browser
+The Nori app does this for you on every connect. The endpoint needs a provisioned-customer JWT
+and returns 401 anonymously, so an anonymous session in an open dev room stays on STUN.
 
-On the robot's LAN and want frames as data rather than a video element? Multi-camera robots also
-publish raw per-camera **MJPEG frames over ZeroMQ** — no WebRTC involved.
+`forceRelay: true` (TypeScript only) is for _verifying_ that the TURN path works. Do not leave it
+on.
 
-[Ask us](/guide/getting-help) for the port scheme and a short reference client.
+::: warning A hand-typed static TURN credential will be rejected
+Credentials are time-bound and derived from a shared secret. A fixed username and password will
+not authenticate. Fetch them per session.
+:::
+
+::: tip Privacy
+A relay never sees your media in the clear. WebRTC is encrypted end to end; a TURN server only
+observes IP addresses and traffic volume.
+:::
+
+## Camera frames as data
+
+- **Python:** `frames()` yields decoded frames and `snapshot_raw()` returns a full-resolution
+  JPEG from one camera. See [Video](/sdk/video).
+- **A3 on your LAN:** each camera is its own ROS 2 topic. See the
+  [direct control interface](/a3/dev-interface#cameras).
+- **L2 on your LAN:** multi-camera robots publish raw per-camera MJPEG frames over ZeroMQ.
+  [Ask us](/guide/getting-help) for the port scheme and a short reference client.
 
 ## Debugging a connection
 

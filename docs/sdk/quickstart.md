@@ -1,37 +1,26 @@
-# Quick start
+# TypeScript: quick start
 
-The fastest path: use the reference **Supabase** transport with the room + Supabase credentials we
-provision for you. A real robot's room is a private channel gated by **Supabase RLS** — sign the
-`supabase` client in as the robot's paired account and you're admitted; there is no room token to
-pass. Pairing is a one-time step, upstream of the SDK — see [Install](/sdk/install).
+The fastest path uses the reference Supabase transport. Sign the `supabase` client in as the
+robot's paired account first: see [Credentials and pairing](/sdk/credentials).
 
 ```ts
 import { RemoteTeleop } from "@nori/sdk";
 import { SupabaseSignaling } from "@nori/sdk/supabase";
 import { createClient } from "@supabase/supabase-js";
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY); // values we give you
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+await supabase.auth.signInWithPassword({ email, password });
 const video = document.querySelector("video")!;
 
 const teleop = new RemoteTeleop({
   signaling: new SupabaseSignaling(supabase, ROOM, (...m) => console.log(...m)),
   videoEl: video,
-  // No room token: a real robot's private room is gated by Supabase RLS (sign `supabase`
-  // in as the paired account). Pass `{ private: true }` to SupabaseSignaling for a real
-  // robot; open dev rooms (`nori-dev`) use the default public join.
   stun: "stun:stun.l.google.com:19302",
-  // TURN is only needed on strict networks. Credentials are MINTED per session — fetch
-  // GET /api/v1/turn/credentials with your account's JWT and pass the result through as
-  // turnUrls / turnUser / turnCred. Static credentials no longer authenticate.
-  // See "Connectivity".
-  forceRelay: false,
-  arm: "right", // which arm keyboard/jog drives
+  forceRelay: false, // TURN is only for strict networks: see Connectivity
+  arm: "right", // which arm keyboard and jog drive
   onLog: (m) => console.log(m),
   onConnState: (s) => console.log("conn:", s),
-  onTelemetry: (t) => {
-    // live: loopHz, safety, tempC, per-joint state{}, lift height mm…
-    console.log("safety:", t.safety, "state:", t.state);
-  },
+  onTelemetry: (t) => console.log("safety:", t.safety, "state:", t.state),
   onMode: (mode) => console.log("mode:", mode),
   onControlActive: (a) => console.log("control:", a),
 });
@@ -39,23 +28,20 @@ const teleop = new RemoteTeleop({
 await teleop.start(); // subscribes, answers the robot's offer, opens the control channel
 ```
 
-Video now flows into your `<video>` element and `onTelemetry` fires ~50×/s.
+Video now flows into your `<video>` element and `onTelemetry` fires about 15 times a second.
+
+`teleop.stop()` tears the session down.
 
 ## Video only
 
-"Watch the robot" in its entirety — no jog, no telemetry:
+To watch the robot without driving it, pass the same options and never send a jog. The callbacks
+are required, so give the ones you do not need an empty function:
 
 ```ts
-import { RemoteTeleop } from "@nori/sdk";
-import { SupabaseSignaling } from "@nori/sdk/supabase";
-
 const teleop = new RemoteTeleop({
-  signaling: new SupabaseSignaling(supabase, room, console.log),
+  signaling: new SupabaseSignaling(supabase, ROOM, console.log),
   videoEl: document.querySelector("video")!,
-  stun,
-  turnUrls,
-  turnUser,
-  turnCred,
+  stun: "stun:stun.l.google.com:19302",
   forceRelay: false,
   arm: "right",
   onLog: console.log,
@@ -64,15 +50,14 @@ const teleop = new RemoteTeleop({
   onMode: () => {},
   onControlActive: () => {},
 });
-teleop.start(); // video appears in the element when connected
-// teleop.stop() to tear down.
+teleop.start();
 ```
 
-## Develop without a robot
+## Develop without a robot {#develop-without-a-robot}
 
-`@nori/sdk/mock` ships a fake robot — zero hardware, zero cloud, zero network. It runs the real
-SDK path (handshake, loopback WebRTC with synthetic video, telemetry, jog), so code developed
-against it talks to a real Nori unchanged:
+`@nori/sdk/mock` ships a fake robot with no hardware, cloud or network. It runs the real SDK
+path (handshake, loopback WebRTC with synthetic video, telemetry, jog), so code written against
+it talks to a real robot unchanged:
 
 ```ts
 import { RemoteTeleop } from "@nori/sdk";
@@ -85,16 +70,16 @@ const teleop = new RemoteTeleop({
 await teleop.start();
 ```
 
-Honest limits: no audio, no perception frames (use `injectPerception()`), and motion is plausible
-rather than kinematically true — never validate motion or train on mock trajectories.
-`createMockRobot()` needs a browser (WebRTC + canvas); `MockDaemonSim` alone runs anywhere,
+Limits: no audio, no perception frames (use `injectPerception()`), and motion is plausible
+rather than kinematically true. Never validate motion or train on mock trajectories.
+`createMockRobot()` needs a browser (WebRTC and canvas). `MockDaemonSim` alone runs anywhere,
 including Node CI.
 
 ## Next
 
-- [Driving the robot](/sdk/driving) — keyboard, programmatic jog, commands.
-- [The handshake](/sdk/handshake) — what the robot tells you about itself on connect.
-- [The safety contract](/sdk/safety) — **read this before you ship.**
+- [Driving the robot](/sdk/driving): keyboard, programmatic jog, commands.
+- [The handshake](/sdk/handshake): what the robot tells you about itself on connect.
+- [The safety contract](/sdk/safety): read this before you ship.
 
-If `start()` never reaches `connected`, it's almost certainly the network:
+If `start()` never reaches `connected`, it is almost certainly the network:
 [Connectivity](/sdk/connectivity).

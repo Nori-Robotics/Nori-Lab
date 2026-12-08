@@ -1,15 +1,16 @@
 # The safety contract
 
 The core promise, stated precisely: **every software safety mechanism lives on the robot, and none
-of them are negotiable from this SDK.**
+of them are negotiable from either SDK.** This page applies to both clients. Names are shown as
+they appear on the wire; the Python client uses the same strings.
 
 Clamping, watchdog, software E-STOP, stall handling, and the motor torque lifecycle all run in the
 robot's control daemon. No message you can send — malformed, malicious, or buggy — disables or
 loosens them. The physical E-stop is a separate electrical control that cuts power to the motors;
 the master switch cuts power to the entire robot.
 
-Limits are **disclosed, not negotiated**: the handshake tells you what they are
-(`robotInfo().watchdogProfile`, `descriptor.ranges`), and there is deliberately no API to change
+Limits are **disclosed, not negotiated**: [the handshake](/sdk/handshake) tells you what they are
+(the watchdog profile and `descriptor.ranges`), and there is deliberately no API to change
 them. If your use case genuinely needs different limits, that's a conversation with us, not a
 parameter.
 
@@ -21,7 +22,7 @@ parameter.
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `"ok"`        | Normal operation.                                                                                                                                                    | Carry on.                                                                    |
 | `"safe_hold"` | Refusing motion to protect itself — either the Pi is too hot, or your control frames went silent past the watchdog stop threshold. **Not a latch.**                  | Fix the cause (let it cool / restore your control stream); it clears itself. |
-| `"latched"`   | Something latched. A **software E-STOP** operator command, **or** a motor-protection trip — an over-temperature or sustained-over-current joint cut. Motion blocked. | Clear deliberately with `command("reset_latch")` once the situation is safe. |
+| `"latched"`   | Something latched. A **software E-STOP** operator command, **or** a motor-protection trip — an over-temperature or sustained-over-current joint cut. Motion blocked. | Clear deliberately with `reset_latch` once the situation is safe.            |
 
 ::: warning `latched` is no longer synonymous with E-STOP
 A robot can latch on its own to protect a motor. Read `latch_reason` before you assume a human
@@ -34,7 +35,7 @@ Reason strings follow `"<cause>:<detail>"`:
 
 | Value                 | Meaning                                                                                                                                                |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `estop:<reason>`      | A human used the app or SDK `command("estop")`. `safety` = `latched`.                                                                                  |
+| `estop:<reason>`      | A human used the app or an SDK E-STOP. `safety` = `latched`.                                                                                           |
 | `overtemp:<motor>`    | That servo's case temperature crossed the over-temp threshold. Torque cut on that joint. `safety` = `latched`.                                         |
 | `overcurrent:<motor>` | That joint drew too much current for too long (a sustained-load integral, not an instantaneous spike). Torque cut on that joint. `safety` = `latched`. |
 | `stall:<motor>`       | That joint is pressing into an obstruction. **`safety` stays `ok`** — a stall is not a global stop.                                                    |
@@ -77,13 +78,17 @@ thermal load) → `"stop"` (quiet past `t_stop_ms`; motion blocked until frames 
 The thresholds are per-link (LAN vs WAN) and arrive in the handshake. **You can read them, not set
 them.**
 
-## The three commands
+## Commands {#commands}
 
-| Command         | Effect                                                                                                                                                                        |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `"estop"`       | Trip the software E-STOP latch now (safety → `"latched"`). Always available; never rate-limited. Torque stays engaged. This does not operate the physical motor-power cutoff. |
-| `"reset_latch"` | Clear **every** latch — E-STOP, stall, over-temp, over-current — and re-engage torque on any joint that was cut. A deliberate act; nothing else clears a latch.               |
-| `"reset"`       | Return the arm(s) to their neutral pose. A motion command, not a latch operation — so it's refused while latched.                                                             |
+| Command       | Python                                           | TypeScript               | Effect                                                                                                                                               |
+| ------------- | ------------------------------------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `estop`       | `robot.estop()`, `await robot.estop_confirmed()` | `command("estop")`       | Trip the software E-STOP latch now. Always available, never rate-limited. Torque stays engaged. It does not operate the physical motor-power cutoff. |
+| `reset_latch` | `robot.reset_latch()`                            | `command("reset_latch")` | Clear **every** latch (E-STOP, stall, over-temp, over-current) and re-engage torque on any joint that was cut. Nothing else clears a latch.          |
+| `reset`       |                                                  | `command("reset")`       | Return the arms to their neutral pose. A motion command, so it is refused while latched.                                                             |
+
+In Python, `estop()` raises if the control channel is known to be dead, and `estop_confirmed()`
+waits for the robot to report the latch. Delivery is not execution: unattended scripts should use
+the confirmed form.
 
 ## Out-of-range targets are clamped, never rejected
 

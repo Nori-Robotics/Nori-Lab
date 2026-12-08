@@ -1,4 +1,6 @@
-# Audio
+# Audio (TypeScript)
+
+Sending audio to the robot needs browser media tracks, so this page is TypeScript only.
 
 ## Streaming a clip to the robot speaker
 

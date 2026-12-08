@@ -1,10 +1,24 @@
 # The handshake
 
-Shortly after the control channel opens, the daemon sends its **ack** — a self-description of the
-robot you just connected to. Read it at use-time with `robotInfo()` (null until it arrives) or
-subscribe with the `onReady` option:
+Shortly after the control channel opens, the robot sends its **ack**: a description of the robot
+you just connected to.
 
-```ts
+::: code-group
+
+```python [Python]
+info = await robot.wait_ready()          # also available later as robot.info
+if not info.accepted:
+    raise SystemExit(f"robot refused session: {info.error}")
+
+print("protocol v", info.protocol_version, "units:", info.norm_mode)
+print("joints:", info.descriptor.joints)
+print("cameras:", info.descriptor.cameras)
+print("gripper range:", info.descriptor.ranges.get("right_arm_gripper.pos"))
+if info.supports("pose_targets"):
+    ...
+```
+
+```ts [TypeScript]
 const teleop = new RemoteTeleop({
   /* ...options as usual... */
   onReady: (info) => {
@@ -14,41 +28,64 @@ const teleop = new RemoteTeleop({
     }
     console.log("protocol v" + info.protocolVersion, "units:", info.normMode);
     console.log("joints:", info.descriptor?.joints);
-    console.log("cameras:", info.descriptor?.cameras); // same roles as the CameraLayout tiles
+    console.log("cameras:", info.descriptor?.cameras);
     console.log(
       "gripper range:",
       info.descriptor?.ranges?.["right_arm_gripper.pos"],
     );
   },
 });
+// later: teleop.robotInfo() (null until the ack arrives)
 ```
 
-## What's in a `RobotInfo`
+:::
 
-| Field             | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `accepted`        | `false` = the daemon refused the session (`error` says why). The connection stays up so you can see logs/telemetry, but control frames are ignored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `protocolVersion` | The daemon's nori-protocol major. Compared against this SDK's `NORI_PROTOCOL_VERSION`; a difference sets `versionMismatch`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `normMode`        | Units of every `.pos` value in state/action: `"range_m100_100"` (normalized) or `"degrees"`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `watchdogProfile` | `{ t_warn_ms, t_stop_ms }` — control-frame silence beyond these slows, then stops, the robot. **Disclosure, not negotiation**: the daemon picks it from the measured link; you can't change it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `descriptor`      | What the robot is: `joints` (every drivable `<motor>.pos` key), `base`, `aux` (e.g. lifts), `cameras` (roles, matching the composite layout tiles), and `ranges` — the authoritative `[min, max]` per key. Out-of-range values are **clamped robot-side, never rejected**, so use `ranges` to scale your inputs, not to pre-validate. Two optional maps ride along on newer robots: `jog_scale` (nominal full-deflection jog scale per namespace; its `task` table names `yaw` as the canonical angular-z verb, `shoulder_pan` as a deprecated alias) and `ranges_si` (calibrated SI bounds per normalized key; may be inverted — interpolate as written, never sort). |
-| `initialState`    | The joint pose at session start.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `versionMismatch` | **Advisory.** Mixed daemon versions exist across the fleet, so the SDK warns and proceeds — unknown frame types are ignored by both sides, so a mismatch means vocabulary gaps, never unsafe behavior.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `model`           | **Advisory label** ("L2", "A3") for logs and dataset provenance. Don't branch on it — branch on `descriptor` and `capabilities` — with one sanctioned exception the SDK already handles internally: the frozen L2 fleet's base-angular wire sign ([Driving → Base](/sdk/driving#base)). Deployed L2 daemons predate this field and never send it, so absence is not evidence of a non-L2 robot.                                                                                                                                                                                                                                                                        |
-| `capabilities`    | Optional verbs this robot honours beyond the core (`"task_jog"`, `"pose_targets"`, `"record"`, …). **Three-valued**: check with `supportsCapability(info, cap)` — `true`/`false` when declared, `undefined` when the ack predates the field, which means _unknown, probe or assume legacy_, never _no_. An explicit `[]` means none.                                                                                                                                                                                                                                                                                                                                   |
+## What is in a `RobotInfo`
 
-Old daemons may send a bare ack — every field except `accepted` is optional, so **null-check what
-you read**. The ack is re-sent on every daemon (re)connect, so a robot restart mid-session
-refreshes `robotInfo()`. The raw parse is exported as `parseAck(frame)` if you need it standalone.
+Field names are shown as Python / TypeScript where they differ.
+
+| Field                                  | Meaning                                                                                                                                                        |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accepted`                             | `false` means the robot refused the session, and `error` says why. The connection stays up so you can see logs and telemetry, but control frames are ignored.  |
+| `protocol_version` / `protocolVersion` | The robot's nori-protocol major version.                                                                                                                       |
+| `norm_mode` / `normMode`               | Units of every `.pos` value: `"range_m100_100"` (normalized) or `"degrees"`.                                                                                   |
+| `watchdog_profile` / `watchdogProfile` | `t_warn_ms` and `t_stop_ms`: control-frame silence beyond these slows, then stops, the robot. The robot picks it from the measured link. You cannot change it. |
+| `descriptor`                           | What the robot is. See below.                                                                                                                                  |
+| `initial_state` / `initialState`       | The joint pose at session start.                                                                                                                               |
+| `version_mismatch` / `versionMismatch` | Advisory. The SDK warns and proceeds: unknown frame types are ignored by both sides, so a mismatch means missing vocabulary, never unsafe behaviour.           |
+| `model`                                | An advisory label (`"L2"`, `"A3"`) for logs and dataset provenance. Do not branch on it. Older L2 robots never send it.                                        |
+| `capabilities`                         | Optional verbs this robot supports (`"task_jog"`, `"pose_targets"`, `"record"`, …). **Three-valued**: see below.                                               |
+
+### The descriptor
+
+| Field       | Meaning                                                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `joints`    | Every drivable `<motor>.pos` key. Never hard-code a joint list.                                                                                              |
+| `base`      | Base degrees of freedom.                                                                                                                                     |
+| `aux`       | Extra actuators, such as lifts.                                                                                                                              |
+| `cameras`   | Camera roles, matching the composite video tiles.                                                                                                            |
+| `ranges`    | The authoritative `[min, max]` per key. Out-of-range values are **clamped on the robot, never rejected**, so use this to scale inputs, not to validate them. |
+| `jog_scale` | Optional. The nominal full-deflection jog scale per namespace.                                                                                               |
+| `ranges_si` | Optional. Calibrated SI bounds per normalized key. They may be inverted: interpolate as written, never sort.                                                 |
+
+### Capabilities are three-valued
+
+Check a capability with `info.supports(cap)` in Python or `supportsCapability(info, cap)` in
+TypeScript.
+
+- `True` / `true`: declared.
+- `False` / `false`: the robot declared its capabilities and this is not one of them.
+- `None` / `undefined`: the ack predates the field. That means _unknown_, not _no_.
+
+Older robots may send a bare ack, so every field except `accepted` can be missing. The ack is
+re-sent whenever the robot's control software reconnects, so a restart mid-session refreshes it.
 
 ## One rejection worth knowing by name
 
-`accepted: false` with `error: "unauthorized"` is the robot's **internal** agent token — its own
-bridge authenticating to its daemon — being missing or stale. That's a robot-side provisioning
-problem.
+`accepted: false` with `error: "unauthorized"` means the robot's **internal** token, used between
+its own components, is missing or stale. That is a provisioning problem on the robot.
 
-It is **not** about room access. Room access is gated by Supabase RLS when you join the private
-channel: if your account isn't the robot's paired account you'd never join, let alone reach an
-offer. (There is no room token — the legacy HMAC token is retired.)
+It is **not** about room access: an account that is not paired to the robot never joins the room
+at all.
 
-If you see `unauthorized`, **nothing on your end fixes it.** Report it to us.
+If you see `unauthorized`, nothing on your end fixes it. [Report it to us](/guide/getting-help).

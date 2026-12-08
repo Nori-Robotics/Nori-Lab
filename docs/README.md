@@ -92,8 +92,11 @@ Then point the app at it by setting `VITE_DOCS_URL` in the **frontend** Vercel p
 
 ## Source of truth
 
-The SDK pages in `sdk/` were split out of `frontend/packages/nori-sdk/README.md`, which still ships
-inside the SDK tarball for developers reading it offline.
+The SDK pages in `sdk/` cover two clients: `nori-sdk` (Python) and `@nori/sdk` (TypeScript). Each
+package also ships its own `README.md` for developers reading offline.
 
-**These two can drift.** When you change SDK behavior, update both — or decide the README should
-shrink to a pointer at this site and do that deliberately.
+**These can drift.** When you change SDK behavior, update the README and the page here.
+
+**Python comes first.** Pages under "Both clients" explain a concept once and show code in a
+`::: code-group` with the Python tab first and the TypeScript tab second. Pages that apply to one
+client say so in the title.

@@ -1,38 +1,42 @@
 # Perception
 
-Structured world-state — separate from the video track (human eyes) and from a one-shot LLM-vision
-still.
+Structured detections from the robot, separate from the video track: a list of labelled objects
+a running program can react to.
 
-`perceive()` returns the latest **structured** detections from the daemon's on-Pi perception
-process, so a _running_ program can react to what the robot sees.
+::: warning Not available on hardware yet
+Both SDKs implement this, but the robot-side detector does not exist yet. **On a real robot today
+there is never a frame.** In TypeScript, `injectPerception()` feeds synthetic frames through the
+same path so you can build against the real shape now.
+:::
 
-```ts
+::: code-group
+
+```python [Python]
+world = robot.perceive()                 # Perception | None (None = no frame yet)
+age = robot.perception_age               # seconds since the last frame, or None
+if world and age is not None and age < 0.5:
+    cup = next((o for o in world.objects if o.get("label") == "cup"), None)   # objects are dicts
+```
+
+```ts [TypeScript]
 const world = teleop.perceive(); // PerceptionView | null (null = no frame yet)
 const cup = world?.objects.find((o) => o.label === "cup");
 if (cup?.xyz && (teleop.perceptionAgeMs() ?? Infinity) < 500) {
-  // cup.xyz is [x,y,z] in robot-base meters; cup.bbox is normalized [x,y,w,h]. Both optional —
-  // present depends on the detector (2D vs depth). Check age: a dead detector leaves a stale frame.
+  // cup.xyz is [x, y, z] in robot-base metres; cup.bbox is normalized [x, y, w, h].
 }
 ```
 
-Subscribe instead of polling with the `onPerception` option.
+:::
+
+Subscribe instead of polling with `robot.on("perception", cb)` or the `onPerception` option.
+
+Position (`xyz`) and bounding box (`bbox`) are both optional: what is present depends on the
+detector.
 
 ## Two kinds of "nothing"
 
-Don't conflate them:
+- **An empty object list** is an explicit "nothing seen". The detector ran and found nothing.
+- **No frame at all** (`None` / `null`) means the detector has not reported.
 
-- **`objects: []`** — an explicit "nothing seen". The detector ran and found no objects.
-- **`null`** — no frame at all. The detector hasn't reported.
-
-And check the **age**: a dead detector leaves its last frame sitting in the cache, so a stale
-`PerceptionView` looks exactly like a fresh one until you call `perceptionAgeMs()`.
-
-Frames ride the control channel (`type: "perception"`, nori-protocol `perception.json`).
-
-::: warning Not available on hardware yet
-The SDK surface is implemented, but the robot-side detector that emits `perception` frames does
-not exist yet — **`perceive()` returns `null` on a real robot today.**
-
-`injectPerception()` feeds synthetic frames through the same path for development, so you can
-build and test against the real API shape now.
-:::
+Always check the **age**. A dead detector leaves its last frame in the cache, and a stale frame
+looks exactly like a fresh one.

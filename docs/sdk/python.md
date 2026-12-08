@@ -1,48 +1,56 @@
-# Python client (`nori-sdk`)
+# Python: install and quick start
 
-The Python operator client. It speaks the same **nori-protocol** over a WebRTC data channel as
-`@nori/sdk`, and exists for the clients a browser can't serve: headless scripts, policy and agent
-drivers, dataset tooling, and CI.
-
-::: tip v1 — on PyPI as `nori-sdk`
-The full surface — protocol, types, motion helpers, the mock, and the live `RemoteTeleop`
-session — is tested, and the live session has driven real hardware (the mock's
-`A3_DESCRIPTOR` is transcribed from a live A3's wire descriptor). The package `README.md`'s
-Status section is the authoritative list of what is and isn't hardware-verified. Develop
-against the mock first: it now mirrors the gateway's refusals verbatim (`unknown_joint`,
-`empty_action`, `estop_latched`, `empty_pose`), so what passes here behaves the same way on
-a robot.
-:::
+`nori-sdk` is the Python client. It is asyncio-native and built for what a browser cannot serve:
+headless scripts, policy and agent drivers, dataset tooling and CI.
 
 ## Install
 
-Published on [PyPI as `nori-sdk`](https://pypi.org/project/nori-sdk/); source lives at
-[Nori-Robotics/nori-sdk-py](https://github.com/Nori-Robotics/nori-sdk-py):
-
 ```bash
-pip install "nori-sdk[all]"   # the live session + Supabase signaling
-pip install nori-sdk          # protocol, types, motion, mock — zero dependencies
+pip install "nori-sdk[all]"   # live session + Supabase signaling
+pip install nori-sdk          # protocol, types, motion helpers, mock: zero dependencies
 ```
 
-Mirroring `@nori/sdk`, the core has **zero runtime dependencies**: aiortc (WebRTC) and
-websocket-client (Supabase signaling) sit behind extras and are imported lazily.
+The core has no runtime dependencies. `aiortc` (WebRTC) and `websocket-client` (signaling) sit
+behind extras and are imported only when a live session starts.
 
-## Start with the mock
+## Start with the mock {#start-with-the-mock}
 
-`mock_session()` drives a `MockRobot` through a real session — no hardware, no credentials.
-Every line runs unchanged against a real robot; one line differs:
+`mock_session()` drives a `MockRobot` through a real session, with no hardware and no
+credentials.
+
+```python
+import asyncio
+from nori_sdk.mock import mock_session
+from nori_sdk.motion import JogBuilder
+
+async def main():
+    async with mock_session() as robot:
+        info = await robot.wait_ready()
+        jog = JogBuilder(info.descriptor).base(linear=0.4).build()
+        await robot.jog(jog, duration=1.5)
+        print(robot.telemetry.state)
+
+asyncio.run(main())
+```
+
+Every line runs unchanged against a real robot. One line differs:
 
 ```python
 async with mock_session() as robot:                          # development
 async with RemoteTeleop(SupabaseSignaling(...)) as robot:    # hardware
 ```
 
-The mock **enforces the watchdog** — control-frame silence past `t_stop_ms` stops motion and
-reports `safe_hold` — because that's the one rule a script can violate and still appear to work
-locally. A green mock run proves your logic, not your network: ICE, TURN, video, and real timing
-are out of scope.
+Pass a configured robot to rehearse failures hardware will not produce on demand:
+`MockRobot(online=False)`, `accepted=False`, `descriptor=None`, `cameras=False`,
+`action_outcome="clamped"`.
 
-## Quick start (against a robot)
+The mock **enforces the watchdog**: control-frame silence past `t_stop_ms` stops motion and
+reports `safe_hold`. A passing mock run proves your logic, not your network. ICE, TURN, video and
+real timing are out of scope.
+
+## Quick start against a robot
+
+You need [credentials and a paired account](/sdk/credentials).
 
 ```python
 import asyncio
@@ -64,42 +72,58 @@ async def main():
 
         await robot.action({"left_arm_gripper.pos": 30}, wait=True)
 
+        async for telemetry in robot.stream("telemetry"):
+            print(telemetry.state)
+            break
+
 asyncio.run(main())
 ```
 
-The thing to internalize is the same as in TypeScript: **jog is a stream, and silence is a stop
-command** — `jog(payload, duration=...)` handles the repetition; if you drive the stream yourself,
-resend inside `info.watchdog_profile.t_warn_ms`. [The safety contract](/sdk/safety) applies
-unchanged — it lives on the robot, not in either SDK.
+**Jog is a stream, and silence is a stop command.** `jog(payload, duration=...)` repeats the
+frame for you. If you drive the stream yourself, resend inside
+`info.watchdog_profile.t_warn_ms`. See [Driving the robot](/sdk/driving).
 
-Named waypoint navigation is also shared across the two clients. Use
-`remember_waypoint()`, `list_waypoints()`, `navigate_to_waypoint()`,
-`await_navigation()`, and `cancel_navigation()`; see the complete
-[named navigation contract](/sdk/navigation), including map binding and session ownership.
+## Reading state and events
 
-The opt-in [LiDAR and IMU streams](/sdk/sensors) are shared too:
-`configure_sensor_streams(lidar_hz=…, imu_hz=…)` turns them on, samples arrive through
-`on("lidar_scan")` / `stream("imu")`, and `robot.lidar_scan` / `robot.imu_sample` hold the
-latest of each. Both feeds are off until you ask for them.
+| What               | How                                                                                                       |
+| ------------------ | --------------------------------------------------------------------------------------------------------- |
+| Latest values      | Properties: `robot.info`, `robot.telemetry`, `robot.daemon_status`, `robot.camera_layout`, `robot.status` |
+| Callback per frame | `unsubscribe = robot.on("telemetry", callback)`                                                           |
+| Async iteration    | `async for t in robot.stream("telemetry")`                                                                |
 
-Two places the Python SDK is deliberately stricter than the browser client, for the same
-reason each time — a failure that could be mistaken for success is worse than a raise.
+`on()` and `stream()` take a frame kind: `telemetry`, `daemon_status`, `action_status`,
+`navigation_status`, `lidar_scan`, `imu`, `map_pose`, `perception`, `alert`, `error` and others.
+A slow `stream()` consumer drops the oldest frames, not the newest.
 
-`estop()` **raises `TeleopError`** when the control channel is known-dead, because a silently
-dropped E-STOP must never read as success — and `estop_confirmed(timeout=...)` goes further,
-awaiting the robot _reporting_ the latch in telemetry before returning. Delivery is not
-execution; unattended scripts should use the confirmed form.
+## Where Python is stricter than TypeScript
 
-A correlated request the robot never answers **raises `RobotUnreachable`** (a `TeleopError`)
-rather than returning a status, where the TypeScript client returns one flagged
-`unreachable`. Returning one here would mean inventing `state` and `active`, and for
-`navigate_to_waypoint()` — the one call that makes the robot drive itself — a caller reading
-`active=False` off an invented status would read a lost reply as a halted robot. The
-exception carries the robot's last real snapshot on `.last_known`. A _refusal_ (`ok=False`)
-is still returned, not raised: "waypoint not found" is an answer, not a failure.
+A failure that could be mistaken for success is worse than an exception, so:
+
+- **`estop()` raises `TeleopError`** when the control channel is known to be dead.
+  `estop_confirmed(timeout=...)` goes further and waits for the robot to _report_ the latch.
+  Unattended scripts should use the confirmed form.
+- **A request the robot never answers raises `RobotUnreachable`**, where TypeScript returns a
+  status flagged `unreachable`. The exception carries the last real snapshot on `.last_known`. A
+  refusal (`ok=False`) is still returned, not raised.
+- **`RemoteTeleop(signaling, strict=True)`** makes motion calls raise when the session is
+  disconnected or the robot's motion stack is offline, instead of silently sending nothing. Use
+  it for policies and test harnesses.
+
+Connection failures are named. `robot.status.failure` is one of `signaling_unreachable`,
+`robot_absent`, `session_rejected`, `negotiation_failed` or `ice_failed`.
+
+## Modules
+
+| Module                                   | Needs              | What it is                                                       |
+| ---------------------------------------- | ------------------ | ---------------------------------------------------------------- |
+| `nori_sdk.protocol`, `.types`, `.motion` | nothing            | Build and parse every frame; descriptor-driven helpers           |
+| `nori_sdk.signaling`                     | nothing            | The transport contract, for [your own signaling](/sdk/signaling) |
+| `nori_sdk.teleop`                        | `aiortc`           | The live session, `RemoteTeleop`                                 |
+| `nori_sdk.signaling_supabase`            | `websocket-client` | The reference Supabase transport                                 |
+| `nori_sdk.mock`                          | nothing            | `mock_session()`, `MockRobot`                                    |
 
 ## Reference
 
-The package `README.md` is the reference: the full `RemoteTeleop` surface (motion, safety,
-recording, video, events), the module layering, and exactly what is and isn't verified. The
-public API is pinned by a test, so it can't drift by accident.
+The package [`README.md`](https://github.com/Nori-Robotics/nori-sdk-py#readme) is the full
+reference: every `RemoteTeleop` method, and what is and is not verified on hardware. The public
+API is pinned by a test, so it cannot drift by accident.

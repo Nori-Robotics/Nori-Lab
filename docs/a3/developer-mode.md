@@ -15,7 +15,7 @@ You may try the normal product first, then convert. (A small number of units [sh
 
 After the transition you own the box entirely: obtain SSH access with your own key (you add it at handover, password auth then turns off, your private key never reaches Nori), and you gain an open ROS 2 graph on your LAN.
 
-**You can write programs for your Nori, including using the SDK, without transitioning to dev mode.** If you are uncertain if this mode is right for you, feel free to contact support to discuss.
+**You can write programs for your Nori, including using the SDK, without transitioning to dev mode.** You can also open the ROS 2 graph to your own network from the face settings, without converting: see [Direct control interface](/a3/dev-interface#lan-access). If you are uncertain if this mode is right for you, feel free to contact support to discuss.
 
 ## Converting to Developer Posture
 
@@ -33,7 +33,8 @@ You will be able to access the robot right away via SSH. If you want the open RO
   controllers, `/cmd_vel/*` through `twist_mux`, `/imu/data`, `/battery_state`, `/scan`, and
   camera topics.
 - **The teleop arbiter, as an optional authority layer.** On a trusted LAN you may publish
-  straight to the controllers and skip it. Both patterns will be documented.
+  straight to the controllers and skip it. Both patterns are in the
+  [Direct control interface](/a3/dev-interface) reference.
 - **A direct serial SDK** for the servo bus, with no ROS in the loop — the lowest-latency path.
   It bypasses the arbiter, the thermal monitor, and the supervisor, so it ships with an explicit
   **"you own safety here"** boundary.
@@ -148,8 +149,8 @@ external backend.
    - Keeping password login on a trusted home network is fine — your call.
 
 6. **Where to go next.** On the unit itself: `~/nori_ws/SETUP.md` (setup, starting and stopping
-   the stack) and `~/nori_ws/docs/dev-interface.md` (the full control interface — topics, rates,
-   safety).
+   the stack) and `~/nori_ws/DEV_INTERFACE.md` (the full control interface — topics, rates,
+   safety). The same reference is on this site: [Direct control interface](/a3/dev-interface).
 
 **License.** The software on the unit is **source-available** under the
 [PolyForm Internal Use License 1.0.0](https://polyformproject.org/licenses/internal-use/1.0.0):

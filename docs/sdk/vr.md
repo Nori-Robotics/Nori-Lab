@@ -1,4 +1,6 @@
-# VR (`@nori/sdk/vr`)
+# VR (TypeScript)
+
+Import from `@nori/sdk/vr`. There is no VR support in the Python client.
 
 WebXR immersive control. A `VrSession` runs the controller→jog mapper and drives an existing
 `RemoteTeleop`.

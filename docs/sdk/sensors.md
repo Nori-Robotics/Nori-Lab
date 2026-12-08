@@ -1,21 +1,23 @@
 # LiDAR and IMU
 
-Robots advertising the `sensor_streams` capability can deliver the filtered planar LiDAR
-scan from `/scan` and the body IMU from `/imu/data`. Both feeds are opt-in: connecting an SDK
-does not add sensor traffic to the control data channel until the client requests it.
+Robots that advertise the `sensor_streams` capability can deliver the filtered 2D LiDAR scan and
+the body IMU. Both feeds are **off until you ask for them**.
 
-## TypeScript
+::: code-group
 
-```ts
+```python [Python]
+status = await robot.configure_sensor_streams(lidar_hz=5, imu_hz=20, lidar_max_points=360)
+print(status.lidar_available, status.imu_available)
+
+async for scan in robot.stream("lidar_scan"):
+    print(scan.frame_id, scan.ranges_m)
+```
+
+```ts [TypeScript]
 const teleop = new RemoteTeleop({
-  // ...normal connection options...
-  onLidarScan: (scan) => {
-    // angle for rangesM[i] = angleMinRad + i * angleIncrementRad
-    console.log(scan.frameId, scan.rangesM);
-  },
-  onImu: (imu) => {
-    console.log(imu.orientationXyzw, imu.angularVelocityRadS);
-  },
+  /* ...options as usual... */
+  onLidarScan: (scan) => console.log(scan.frameId, scan.rangesM),
+  onImu: (imu) => console.log(imu.orientationXyzw, imu.angularVelocityRadS),
 });
 
 const status = await teleop.configureSensorStreams({
@@ -26,65 +28,53 @@ const status = await teleop.configureSensorStreams({
 console.log(status.lidarAvailable, status.imuAvailable);
 ```
 
-`latestLidarScan()` and `latestImuSample()` return the latest cached samples.
-`getSensorStreamStatus()` reads the effective rates and whether ROS currently sees a publisher
-for each topic. Set a rate to `0` to stop that feed; omitted fields keep their current value.
+:::
 
-`configureSensorStreams()` and `getSensorStreamStatus()` can also resolve with
-**`unreachable: true`** — the client synthesized that status because the robot's reply never
-arrived (timeout, closed channel, or session teardown). The robot never sends the field. Every
-other field on such a status is the last value the robot reported, so a configuration you
-cannot confirm does not read as "the sensors turned themselves off". Check `unreachable` before
-trusting `lidarAvailable` / `imuAvailable`; the same rule as
-[navigation](/sdk/navigation#unreachable-the-robot-did-not-answer).
+|                  | Python                                 | TypeScript                               |
+| ---------------- | -------------------------------------- | ---------------------------------------- |
+| IMU samples      | `robot.stream("imu")`                  | `onImu`                                  |
+| Latest values    | `robot.lidar_scan`, `robot.imu_sample` | `latestLidarScan()`, `latestImuSample()` |
+| Current settings | `get_sensor_stream_status()`           | `getSensorStreamStatus()`                |
 
-## Python
+Set a rate to `0` to stop that feed. Settings you leave out keep their current value. The angle
+of reading `i` is the scan's minimum angle plus `i` times its angle increment.
 
-```python
-status = await robot.configure_sensor_streams(
-    lidar_hz=5,
-    imu_hz=20,
-    lidar_max_points=360,
-)
+## Limits
 
-async for scan in robot.stream("lidar_scan"):
-    print(scan.frame_id, scan.ranges_m)
-```
+| Setting      |    Range | Meaning                                               |
+| ------------ | -------: | ----------------------------------------------------- |
+| LiDAR rate   |  0–10 Hz | Upper bound; the sensor may publish more slowly.      |
+| IMU rate     |  0–50 Hz | Upper bound; the sensor may publish more slowly.      |
+| LiDAR points | 16–1,440 | Maximum readings in each delivered scan. Default 360. |
 
-Use `robot.stream("imu")` for `ImuSample` objects. The latest values are also available as
-`robot.lidar_scan` and `robot.imu_sample`; `get_sensor_stream_status()` refreshes
-`robot.sensor_stream_status`. Out-of-range rates raise `ValueError` before anything is sent,
-and an unanswered request raises `RobotUnreachable` rather than returning a status — see
-[the Python note on navigation](/sdk/navigation#python).
+When a scan has more readings than the maximum, the robot takes every Nth one. The delivered
+angle and time increments already account for that, and the scan records the original count.
 
-## Limits and data shape
+A `null` / `None` range, intensity, IMU component or covariance stands for a non-finite reading.
+It means unknown, never zero.
 
-| Setting      |    Range | Meaning                                                  |
-| ------------ | -------: | -------------------------------------------------------- |
-| LiDAR rate   |  0–10 Hz | Upper bound; the source topic may publish more slowly.   |
-| IMU rate     |  0–50 Hz | Upper bound; the source topic may publish more slowly.   |
-| LiDAR points | 16–1,440 | Maximum readings in each delivered scan. Default is 360. |
+## When the robot does not answer
 
-When a native scan exceeds `lidarMaxPoints`, the gateway takes readings at a uniform integer
-stride. `sourcePoints` records the original count and the delivered `angleIncrementRad` and
-`timeIncrementS` already include that stride. A `null` range, intensity, IMU component, or
-covariance value represents a non-finite ROS value; it is unknown, never zero.
+- **Python:** out-of-range rates raise `ValueError` before anything is sent. An unanswered
+  request raises `RobotUnreachable`.
+- **TypeScript:** the status resolves with `unreachable: true`, and every other field is the last
+  value the robot reported. Check `unreachable` before trusting `lidarAvailable` or
+  `imuAvailable`.
 
-LiDAR frames include the ROS timestamp and frame ID, angular and timing metadata, sensor range
-limits, ranges, and intensities when the driver supplies them. IMU frames include the split ROS
-timestamp, frame ID, quaternion `[x,y,z,w]`, angular velocity in rad/s, linear acceleration in
-m/s², and all three 3×3 covariance arrays.
+The same rule as [navigation](/sdk/navigation#unreachable-the-robot-did-not-answer).
 
-::: warning Observational remote data
-These feeds share the reliable WebRTC data channel with control, telemetry, and navigation.
-Keep rates and LiDAR point counts only as high as the application needs. They are for remote
-observation and application logic, not a replacement for the robot-local collision or safety
-path. `lidarAvailable`/`imuAvailable` is a point-in-time publisher check; receipt of a fresh
-sample is the authoritative liveness signal.
+::: warning For observation, not safety
+These feeds share the data channel with control and telemetry. Keep rates and point counts only
+as high as you need. They are for remote observation and application logic, not a replacement
+for the robot's own collision and safety path. A fresh sample is the real liveness signal; the
+`available` flags are a point-in-time check.
 :::
 
 ## Develop without hardware
 
-Both SDK mocks advertise `sensor_streams`. After configuration they produce deterministic
-synthetic scans and stationary IMU samples at the requested upper rates, so callback, parsing,
-backpressure, and application-state code can be tested without claiming real sensor physics.
+Both mocks advertise `sensor_streams` and produce deterministic synthetic scans and stationary
+IMU samples at the rates you ask for.
+
+::: warning Verification status
+Through the Python client, the LiDAR and IMU streams have not yet been verified on hardware.
+:::

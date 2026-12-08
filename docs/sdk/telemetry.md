@@ -1,9 +1,21 @@
 # Telemetry
 
-The robot streams a `TelemetryView` at roughly the control-loop rate. Subscribe with the
-`onTelemetry` option; there is no polling accessor — telemetry is a stream, not a snapshot.
+The robot streams its state about **15 times a second**. The safety block inside it updates
+about 5 times a second, and both SDKs carry the last one forward for you.
 
-```ts
+::: code-group
+
+```python [Python]
+t = robot.telemetry                       # latest, or None before the first frame
+
+async for t in robot.stream("telemetry"):
+    if t.safety != "ok":
+        print("robot stopped:", t.safety, t.latch_reason)
+    for motor, fault in t.motor_faults.items():
+        print(motor, fault)
+```
+
+```ts [TypeScript]
 const teleop = new RemoteTeleop({
   /* ...options as usual... */
   onTelemetry: (t) => {
@@ -16,92 +28,95 @@ const teleop = new RemoteTeleop({
 });
 ```
 
+:::
+
+In Python, `robot.on("telemetry", callback)` is the callback form. TypeScript has no polling
+accessor: telemetry is a stream.
+
 ## The fields
 
-| Field            | Type                     | Meaning                                                                                                                                      |
-| ---------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `loopHz`         | `number`                 | The daemon's measured control-loop rate. ~50 on a healthy robot.                                                                             |
-| `safety`         | `SafetyState`            | `"ok"` / `"safe_hold"` / `"latched"`. See [the safety contract](/sdk/safety).                                                                |
-| `watchdog`       | `WatchdogState`          | `"ok"` / `"warn"` / `"stop"` — how your control stream is doing.                                                                             |
-| `tempC`          | `number`                 | The **Pi's** temperature, not a motor's. Motor heat surfaces via `motorFaults` and the over-temp latch.                                      |
-| `active`         | `boolean`                | Whether the control data channel is open — i.e. whether jog/commands go anywhere. Also delivered on its own via `onControlActive`.           |
-| `linkMode`       | `"lan" \| "wan" \| null` | The _measured_ ICE path. `null` until the candidate pair resolves. This is what picks the watchdog profile — it isn't something you declare. |
-| `state`          | `Record<string, number>` | The lerobot-native pose dict. See [Joint state](#joint-state).                                                                               |
-| `currents`       | `Record<string, number>` | Per-motor current. **Raw units** — see [Currents](#currents).                                                                                |
-| `videoNet`       | `VideoNetState \| null`  | The adaptive-bitrate loop's link verdict. See [Video](/sdk/video).                                                                           |
-| `batteryPercent` | `number \| null`         | Pack state-of-charge. See [Battery](#battery).                                                                                               |
-| `motorFaults`    | `Record<string, string>` | Per-motor hardware faults. See [Motor faults](#motor-faults).                                                                                |
+| Python         | TypeScript       | Meaning                                                                           |
+| -------------- | ---------------- | --------------------------------------------------------------------------------- |
+| `state`        | `state`          | The joint and base state. See [Joint state](#joint-state).                        |
+| `safety`       | `safety`         | `"ok"`, `"safe_hold"` or `"latched"`. See [the safety contract](/sdk/safety).     |
+| `watchdog`     | `watchdog`       | `"ok"`, `"warn"` or `"stop"`: how your control stream is doing.                   |
+| `latch_reason` | `latchReason`    | Why the robot latched or a joint stalled. See [the safety contract](/sdk/safety). |
+| `motor_faults` | `motorFaults`    | Per-motor hardware faults. See [Motor faults](#motor-faults).                     |
+| `currents`     | `currents`       | Per-motor current, in raw units. See [Currents](#currents).                       |
+| `loop_hz`      | `loopHz`         | The robot's measured control-loop rate. About 50 on a healthy robot.              |
+| `pi_temp_c`    | `tempC`          | The **robot computer's** temperature, not a motor's.                              |
+| `servo_temps`  | `servoTemps`     | Per-servo temperatures, where the robot reports them.                             |
+| `stalled`      |                  | Joints parked against an end stop with high effort and no motion.                 |
+| `ts_ns`        |                  | The robot's timestamp for the frame.                                              |
+|                | `batteryPercent` | Pack state of charge. See [Battery](#battery).                                    |
+|                | `linkMode`       | The measured connection path, `"lan"` or `"wan"`. `null` until it resolves.       |
+|                | `active`         | Whether the control channel is open. In Python, `robot.is_connected`.             |
+|                | `videoNet`       | The adaptive-bitrate loop's verdict on the link. See [Video](/sdk/video).         |
 
 ## Joint state {#joint-state}
 
-`state` is the daemon's lerobot observation dict, carried verbatim so you can run forward
-kinematics off it:
+`state` is a flat dictionary:
 
-- `"<motor>.pos"` for every joint — arm joints normalized **[-100, 100]**, grippers **[0, 100]**.
-  These are **not degrees**. The units are declared in the handshake (`robotInfo().normMode`), so
-  read them rather than assuming.
-- `"x.vel"` / `"theta.vel"` for the base.
-- `"left_lift.pos"` / `"right_lift.pos"` — rail height in **real millimeters**, zero at the pose
-  the daemon started in.
+- `"<motor>.pos"` for every joint. Arm joints are normalized **[-100, 100]** and grippers
+  **[0, 100]**. These are **not degrees**. The handshake declares the units (`norm_mode`).
+- `"x.vel"` and `"theta.vel"` for the base.
+- Lift height in **millimetres**: `"left_lift.pos"` and `"right_lift.pos"` on an L2, `"lift.pos"`
+  on an A3.
 
-::: warning The lift keys are omitted, not zeroed, when height is unknown
-The rail tracker is startup-relative and can invalidate (dropped reads, an out-of-band move). When
-it does, the key **disappears from the dict**. Treat absence as "height unknown" — reading it as
-`0` puts a rail at the top of its travel in your model when it may be anywhere.
+::: warning On an L2, lift keys are left out, not zeroed, when the height is unknown
+The height tracker is relative to startup and can lose its reference. When it does, the key
+**disappears**. Treat absence as "height unknown": reading it as `0` puts the lift at the top of
+its travel in your model when it may be anywhere.
 :::
 
 ## Currents {#currents}
 
-`currents` is per-motor `Present_Current`, keyed like `"right_arm_gripper"` (no `.pos` suffix).
-It's the "virtual tactile" signal — the same values that drive VR haptics and the on-screen
-grip-force readout.
+`currents` is per-motor current, keyed like `"right_arm_gripper"` with no `.pos` suffix. It is
+the signal behind VR haptics and the on-screen grip-force readout.
 
-::: warning These are raw Feetech LSBs, not milliamps
-Convert with the exported helper rather than a magic number of your own:
+::: warning These are raw servo units, not milliamps
+In TypeScript, convert with the exported helper:
 
 ```ts
-import { currentMa, CURRENT_MA_PER_LSB, CURRENT_FULL_LSB } from "@nori/sdk";
+import { currentMa } from "@nori/sdk";
 
-const ma = currentMa(t.currents["right_arm_gripper"]); // LSB -> mA
+const ma = currentMa(t.currents["right_arm_gripper"]);
 ```
 
-`CURRENT_FULL_LSB` is the value that maps to a full grip-force bar. It's a **display**
-normalization mirroring the torque-limit span — not a current limit, and not a safety threshold.
+`CURRENT_FULL_LSB` is the value that fills the grip-force bar. It is a display scale, not a
+current limit or a safety threshold. The Python client has no conversion helper.
 :::
 
-The **sign is meaningful** (direction), so `Math.abs()` before you treat a reading as force.
+The **sign is meaningful** (direction), so take the absolute value before treating a reading as
+force.
 
 ## Battery {#battery}
 
-`batteryPercent` is pack state-of-charge, `0`–`100`, injected by the robot's bridge.
+TypeScript only. `batteryPercent` is `0` to `100`.
 
-`null` means **unknown**, and there are several legitimate ways to get there: the robot has no
-battery monitor fitted, the monitor's reader is down, the pack voltage is out of range, or the
-robot is running an older bridge that doesn't send the field at all.
+`null` means **unknown**: no battery monitor fitted, the monitor is down, the voltage is out of
+range, or the robot does not send the field.
 
-::: tip Render `null` as "—", never as 0%
-A robot without a monitor is not a robot at 0% — rendering `null` as zero shows an empty battery
-on a fully charged robot.
+::: tip Show `null` as "—", never as 0%
+A robot without a monitor is not a robot at 0%.
 :::
 
-Only percentage is reported today. Voltage, current, and time-remaining are not on the wire.
+Only percentage is reported. Voltage, current and time remaining are not on the wire.
 
 ## Motor faults {#motor-faults}
 
-`motorFaults` maps a motor name to what's wrong with it. **Only unhealthy motors appear** — `{}`
-is the healthy steady state, and is also what an older daemon that doesn't send the field
-produces. Two distinct kinds of value live in it:
+The map goes from motor name to what is wrong with it. **Only unhealthy motors appear**, so an
+empty map is the healthy state. Two kinds of value appear:
 
-**A decoded hardware fault**, e.g. `"overload,overheat (0x24)"` — the servo's own status byte. The
-**hex is authoritative**; the decoded names are best-effort. Show the whole string; don't parse
-the names.
-
-**The exact string `"no response"`** — the motor stopped answering the bus across several reads.
-It was dropped, unplugged, or lost power. This is a cabling fault, not a thermal one, and keeping
-it distinct is the point of the field: a dead motor used to be indistinguishable from a healthy
-one.
-
-The same transitions also arrive as log lines (`motor_fault` / `motor_unreadable` /
-`motor_recovered`), so you can log edges rather than diffing the map yourself.
+- **A decoded hardware fault**, such as `"overload,overheat (0x24)"`. The hex is authoritative
+  and the names are best-effort. Show the whole string; do not parse it.
+- **The exact string `"no response"`**: the motor stopped answering. It was unplugged or lost
+  power. This is a cabling fault, not a thermal one.
 
 Diagnosing what you see: [Safety states](/guide/safety-states).
+
+## Robot health beyond telemetry
+
+Telemetry stops when the robot's motion stack goes down. Both clients report that separately:
+`robot.daemon_status` in Python, `daemonStatus()` and `onDaemonStatus` in TypeScript. If it says
+offline, your control frames are being dropped, so check it before blaming your jog values.

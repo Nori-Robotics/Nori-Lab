@@ -39,6 +39,7 @@ function guideSidebar() {
           ],
         },
         { text: "Developer mode", link: "/a3/developer-mode" },
+        { text: "Direct control interface", link: "/a3/dev-interface" },
         { text: "Troubleshooting", link: "/guide/broken" },
       ],
     },
@@ -124,41 +125,41 @@ export default defineConfig({
       "/a3/": guideSidebar(),
       "/sdk/": [
         {
-          text: "@nori/sdk",
+          text: "Nori SDKs",
           items: [
             { text: "Overview", link: "/sdk/" },
-            { text: "Install", link: "/sdk/install" },
-            { text: "Quick start", link: "/sdk/quickstart" },
-            { text: "Python client", link: "/sdk/python" },
+            { text: "Credentials and pairing", link: "/sdk/credentials" },
           ],
         },
         {
-          text: "Core concepts",
+          text: "Python (nori-sdk)",
+          items: [{ text: "Install and quick start", link: "/sdk/python" }],
+        },
+        {
+          text: "TypeScript (@nori/sdk)",
+          items: [
+            { text: "Install", link: "/sdk/install" },
+            { text: "Quick start", link: "/sdk/quickstart" },
+            { text: "Audio", link: "/sdk/audio" },
+            { text: "VR", link: "/sdk/vr" },
+            { text: "Entry points", link: "/sdk/reference" },
+          ],
+        },
+        {
+          // One page per concept, Python tab first. Keep it that way when adding pages.
+          text: "Both clients",
           items: [
             { text: "Connectivity: LAN, STUN, TURN", link: "/sdk/connectivity" },
             { text: "The handshake", link: "/sdk/handshake" },
             { text: "Driving the robot", link: "/sdk/driving" },
-            { text: "Named navigation", link: "/sdk/navigation" },
+            { text: "Action completion", link: "/sdk/actions" },
+            { text: "Navigation", link: "/sdk/navigation" },
             { text: "Telemetry", link: "/sdk/telemetry" },
-            { text: "The safety contract", link: "/sdk/safety" },
-          ],
-        },
-        {
-          text: "Media and sensing",
-          items: [
             { text: "Video", link: "/sdk/video" },
-            { text: "Audio", link: "/sdk/audio" },
             { text: "LiDAR and IMU", link: "/sdk/sensors" },
             { text: "Perception", link: "/sdk/perception" },
-          ],
-        },
-        {
-          text: "Advanced",
-          items: [
-            { text: "Action completion", link: "/sdk/actions" },
-            { text: "VR", link: "/sdk/vr" },
+            { text: "The safety contract", link: "/sdk/safety" },
             { text: "Bring your own signaling", link: "/sdk/signaling" },
-            { text: "Entry points", link: "/sdk/reference" },
           ],
         },
       ],

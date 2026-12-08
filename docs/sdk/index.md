@@ -1,68 +1,71 @@
-# @nori/sdk
+# Nori SDKs
 
-Robot-local teleoperation SDK for the **Nori daemon**. Connect to a robot over WebRTC, receive its
-video + telemetry, and drive it — from the browser, in ~20 lines.
+Two clients connect to a Nori robot over WebRTC, receive its video and telemetry, and drive it.
+They speak the same wire protocol and work with both the **Nori A3** and the **Nori L2**.
+
+|            | [Python: `nori-sdk`](/sdk/python)                                          | [TypeScript: `@nori/sdk`](/sdk/install)                             |
+| ---------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Use it for | Headless scripts, policy and agent drivers, dataset tooling, CI            | Browser apps, operator UIs, VR                                      |
+| Install    | `pip install "nori-sdk[all]"` ([PyPI](https://pypi.org/project/nori-sdk/)) | Release tarball (not on npm yet)                                    |
+| Runs in    | Python with asyncio                                                        | The browser                                                         |
+| Source     | [Nori-Robotics/nori-sdk-py](https://github.com/Nori-Robotics/nori-sdk-py)  | [Nori-Robotics/Nori-SDK](https://github.com/Nori-Robotics/Nori-SDK) |
+| Only here  | Full-resolution camera stills, raising on lost replies                     | Keyboard driving, VR, audio to the robot speaker, adaptive bitrate  |
+
+The protocol both implement is specified in
+[Nori-Robotics/Nori-Protocol](https://github.com/Nori-Robotics/Nori-Protocol): JSON Schemas plus
+validated fixtures for every message.
 
 ```
-┌ your app ┐        ┌ @nori/sdk ┐   WebRTC    ┌robot bridge┐  NDJSON  ┌ nori daemon ┐
-│ video el │  ◄───► │RemoteTeleop│ ◄────────► │webrtc_robot│ ◄─────► │ 50Hz control │
-│ keyboard │        └───────────┘  data chan  └────────────┘ :7777   │ safety stack │
-└──────────┘         signaling ▲                                     └──────────────┘
-                     (Supabase or BYO)
+┌ your code ┐       ┌ Nori SDK  ┐   WebRTC    ┌── robot ──┐
+│ script or │ ◄───► │RemoteTeleop│ ◄────────► │ control   │
+│ web app   │       └───────────┘  data chan  │ safety    │
+└───────────┘        signaling ▲              │ cameras   │
+                     (Supabase or your own)   └───────────┘
 ```
 
 ::: danger Safety
-The daemon defends itself — clamping, watchdog, E-STOP, rate-limits and the motor torque
-lifecycle are all on the robot. **No message this SDK can send makes the robot unsafe.** That
-invariant is what makes a client SDK safe to hand out.
-
-Targets **nori-protocol v1** (`NORI_PROTOCOL_VERSION`); a daemon on a different major rejects the
-connection. Read [the safety contract](/sdk/safety) before you ship.
+The robot defends itself: clamping, the watchdog, E-STOP, rate limits and the motor torque
+lifecycle all run on the robot. **No message either SDK can send makes the robot unsafe.** Read
+[the safety contract](/sdk/safety) before you ship.
 :::
-
-The SDK is not model-specific: the same client drives a **Nori L2** or a **Nori A3** — including
-the one model-dependent wire quirk (the frozen L2 fleet's base-angular sign), which the SDK
-resolves internally so your code never learns it exists (see [Driving → Base](/sdk/driving#base)).
-If you have an A3, see [Nori A3](/guide/a3) — including a published robot description you can
-load into a simulator today.
-
-Two clients speak the protocol: **`@nori/sdk`** (TypeScript — the browser client these pages
-document, source at [Nori-Robotics/Nori-SDK](https://github.com/Nori-Robotics/Nori-SDK)) and
-[**`nori-sdk` for Python**](/sdk/python) — headless scripts, policy and agent drivers, dataset
-tooling, CI. The Python client is on [PyPI](https://pypi.org/project/nori-sdk/)
-([source](https://github.com/Nori-Robotics/nori-sdk-py)); the TypeScript package is not on npm
-yet. The wire dialect both implement is specified in
-[Nori-Robotics/Nori-Protocol](https://github.com/Nori-Robotics/Nori-Protocol) — JSON Schemas
-plus validated fixtures for every message.
-
-Need lower-level than an operator SDK — your own control loops on the robot itself, nothing
-through Nori's cloud? That's the planned [developer mode](/a3/developer-mode).
 
 ## Where to start
 
-- [**Install**](/sdk/install) — from the release tarball we send you.
-- [**Quick start**](/sdk/quickstart) — a connected, driving robot in one code block, and a
-  [mock robot](/sdk/quickstart#develop-without-a-robot) for building with zero hardware.
-- [**Named navigation**](/sdk/navigation) — save map-bound destinations, start Nav2 goals,
-  observe progress, and cancel them safely.
-- [**Telemetry**](/sdk/telemetry) — every field the robot streams back, and what `null` means in each.
-- [**LiDAR and IMU**](/sdk/sensors) — opt-in filtered scans and inertial samples with bounded rates.
-- [**The safety contract**](/sdk/safety) — the part you must read.
+**Python**
+
+1. [Install and quick start](/sdk/python): a mock robot with no hardware, then a real one.
+2. [Credentials and pairing](/sdk/credentials): what you need to reach a real robot.
+
+**TypeScript**
+
+1. [Install](/sdk/install), then the [quick start](/sdk/quickstart).
+2. [Credentials and pairing](/sdk/credentials).
+
+**Both**
+
+The pages under "Both clients" in the sidebar explain each concept once and show the code for
+both languages, Python first. Start with [driving](/sdk/driving),
+[telemetry](/sdk/telemetry) and [the safety contract](/sdk/safety).
+
+## Not using an SDK
+
+On an A3 you can skip the SDK and command the robot directly over ROS 2 on your own network, with
+no Nori account and no internet connection. Some of that works on a standard robot and some needs
+[developer mode](/a3/developer-mode): see the [direct control interface](/a3/dev-interface).
 
 ## Status
 
-The core teleop + VR surface is stable. The two-way **call** API (`joinCall` / `leaveCall` / mic /
-camera on `RemoteTeleop`) is present but **experimental** and may change.
+Both clients target **nori-protocol v1**. A robot on a different major version rejects the
+connection.
 
-Note the robot-side consent gate: `joinCall()` rings an accept prompt at the robot, and room audio
-stays silent until a person there accepts. Audio clips sent via `sendClipAudio` are exempt — see
-[Audio](/sdk/audio).
+- **Python:** stable, v1 on PyPI. Its `README.md` lists what is and is not verified on hardware.
+- **TypeScript:** the core teleoperation and VR surface is stable. The two-way call API
+  (`joinCall` / `leaveCall`) is experimental and may change.
 
-Where an SDK surface exists but the robot-side half isn't live yet, the page says so in a
-callout. Read those before building on the feature.
+Where a feature exists in an SDK but not yet on the robot, the page says so in a callout.
 
-## License and lineage
+## License
 
-Apache-2.0. Developed within Nori's fork of
+Apache-2.0. The TypeScript SDK was developed within Nori's fork of
 [huggingface/leLab](https://github.com/huggingface/lelab) (Apache-2.0); the SDK package files are
 Nori-original additions.

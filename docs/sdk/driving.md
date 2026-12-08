@@ -1,82 +1,128 @@
 # Driving the robot
 
-Two input paths — both ride the **same** wire. The daemon's jog → IK → clamp → motor path is
-identical regardless of source, so neither is privileged over the other.
+All input paths ride the same wire, and the robot's jog, IK, clamp and motor path is identical
+whatever the source.
 
-## Keyboard
+## Jog
 
-Hand key events to the client. See `keybindLegend(mode)` for the live key map — it changes with
-the control mode, so render it rather than hardcoding a table.
+A jog is a set of normalized rates in `[-1, 1]` per degree of freedom.
+
+::: code-group
+
+```python [Python]
+from nori_sdk.motion import JogBuilder
+
+jog = (
+    JogBuilder(info.descriptor)
+    .arm("right", "shoulder_pan", 0.5)
+    .arm("right", "elbow_flex", -0.3)
+    .lift("right", 0.2)
+    .build()
+)
+
+await robot.jog(jog, duration=1.5)   # streams at 20 Hz for 1.5 s, then stops cleanly
+
+robot.set_jog(jog)                   # or: stream until you clear it
+await robot.stop_jog()
+```
+
+```ts [TypeScript]
+teleop.setExternalJog({
+  right_arm: { shoulder_pan: 0.5, elbow_flex: -0.3 },
+  right_lift: 0.2,
+});
+teleop.setExternalJog(null); // stop
+```
+
+:::
+
+`JogBuilder` takes the descriptor from the handshake and raises on a degree of freedom the robot
+does not have, instead of letting the robot silently drop it. On an A3 the single lift is
+`.central_lift(rate)`.
+
+::: warning Keep the frames coming
+Jog is a _stream_, not a one-shot command. If your control frames go silent past the watchdog
+thresholds, the robot slows and then stops on its own. See [the safety contract](/sdk/safety).
+:::
+
+In Python, who resends the frame depends on the call:
+
+| Call                         | Who resends                               | Use for             |
+| ---------------------------- | ----------------------------------------- | ------------------- |
+| `jog(payload, duration=...)` | The SDK, for a fixed time, then it zeroes | Scripts             |
+| `set_jog(payload)`           | The SDK, until you clear it               | Interactive drivers |
+| `protocol.control_jog(...)`  | **You**, inside `t_warn_ms`               | Your own transport  |
+
+## Base {#base}
+
+The base rides the same jog stream under the `base` group. **`+linear` drives forward and
+`+angular` turns left** (counter-clockwise).
+
+::: code-group
+
+```python [Python]
+jog = JogBuilder(info.descriptor).base(linear=0.4, angular=-0.2).build()  # forward, turning right
+await robot.jog(jog, duration=2.0)
+```
+
+```ts [TypeScript]
+teleop.setExternalJog({ base: { linear: 0.4, angular: -0.2 } }); // forward, turning right
+```
+
+:::
+
+Leaving the `base` group out of a jog means **stop**, never "hold the last velocity".
+
+::: tip The L2 exception in TypeScript
+The L2 fleet's firmware turns the opposite way on `angular`. The TypeScript SDK flips that one
+sign on the wire for a robot it positively identifies as an L2, so your code stays the same. For
+an L2 in a room the detection cannot classify, pass `baseSigns: "l2-legacy"` to `RemoteTeleop`.
+:::
+
+## Keyboard (TypeScript)
+
+Hand key events to the client. Render `keybindLegend(mode)` for the live key map: it changes
+with the control mode.
 
 ```ts
 window.addEventListener("keydown", (e) => {
   if (teleop.onKeyDown(e)) e.preventDefault();
 });
 window.addEventListener("keyup", (e) => teleop.onKeyUp(e));
+
+teleop.setArm("left"); // switch which arm is driven
+teleop.toggleMode(); // task-space <-> per-joint
 ```
 
-## Programmatic jog
+Robots that advertise `descriptor.jog_scale.task` get a Cartesian key map: x/y/z translation,
+pitch, `yaw`, wrist roll and gripper. Robots without it keep the legacy key map.
 
-Push normalized rates in `[-1, 1]` per DOF. The SDK streams them at 50 Hz.
+## Commands
 
-```ts
-teleop.setExternalJog({
-  right_arm: { shoulder_pan: 0.5, elbow_flex: -0.3 },
-  right_lift: 0.2, // per-arm lift velocity
-});
-teleop.setExternalJog(null); // stop
-```
+| Effect                                | Python                                             | TypeScript                      |
+| ------------------------------------- | -------------------------------------------------- | ------------------------------- |
+| Software E-STOP                       | `robot.estop()` or `await robot.estop_confirmed()` | `teleop.command("estop")`       |
+| Clear every latch                     | `robot.reset_latch()`                              | `teleop.command("reset_latch")` |
+| Clear one arm's stall or target       | `robot.reset_arm("left_arm")`                      |                                 |
+| Return the arms to their neutral pose |                                                    | `teleop.command("reset")`       |
 
-::: warning Keep the frames coming
-Jog is a _stream_, not a fire-and-forget command. If your control frames go silent past the
-watchdog thresholds, the robot slows and then stops on its own. That's the watchdog doing its job
-— see [the safety contract](/sdk/safety).
-:::
-
-## Base {#base}
-
-The mobile base rides the same jog stream under the `base` group, as normalized rates with
-**REP-103 signs: +`linear` drives forward, +`angular` turns LEFT** (counter-clockwise). Emit
-that convention and nothing else — never negate client-side:
-
-```ts
-teleop.setExternalJog({ base: { linear: 0.4, angular: -0.2 } }); // forward, turning right
-```
-
-::: tip The L2 exception is handled for you
-The frozen L2 fleet's firmware turns opposite on `angular` and can never be updated, so the
-SDK flips that one sign on the wire for a **positively-matched L2 only** (resolved from
-`ack.model`, else the signaling room's fleet serial). Your code stays sign-blind either way.
-For an L2 living in a room the auto-detection can't classify — a non-fleet dev room — pass
-`baseSigns: "l2-legacy"` to `RemoteTeleop`; everything else is already the default
-(`"rep103"`), and an unknown serial never resolves to the legacy branch.
-:::
-
-Omitting the `base` group in a jog means **stop**, never "hold the last velocity".
-
-## Commands and mode
-
-```ts
-teleop.command("estop");        // also: "reset_latch" | "reset"
-teleop.setArm("left");          // switch which arm is driven
-teleop.toggleMode();            // task-space <-> per-joint (label reads "cartesian" on
-                                // robots advertising jog_scale.task, "cylindrical" otherwise)
-
-Robots that advertise `descriptor.jog_scale.task` get a cartesian task keymap
-(`taskKeymapFor(descriptor)` returns `CARTESIAN_TASK_KEYS`: x/y/z translation, pitch, `yaw`
-— the canonical angular-z verb; `shoulder_pan` is its deprecated alias — plus wrist roll and
-gripper). Robots without it keep the legacy keymap byte-for-byte, so older units behave
-identically.
-```
+What each one does on the robot: [the safety contract](/sdk/safety#commands).
 
 ## Absolute moves
 
-To command a joint to a _position_ rather than a rate — and find out whether it actually got
-there — tag the move with an action id and await the daemon's verdict. See
+To command a joint to a _position_ and find out whether it got there, see
 [Action completion](/sdk/actions).
 
 ## Teardown
 
-```ts
+::: code-group
+
+```python [Python]
+await robot.stop()   # or leave the `async with RemoteTeleop(...)` block
+```
+
+```ts [TypeScript]
 await teleop.stop(); // tells the robot to restart cleanly, tears down the peer
 ```
+
+:::

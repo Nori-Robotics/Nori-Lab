@@ -72,9 +72,21 @@ export function harnessTitle(line: { name: string }, revision: number): string {
   return `r${revision} · ${line.name}`;
 }
 
-/** The lines the picker offers for this model and harness kind, most recently changed first. */
+function lastChanged(line: LibraryHarness): number {
+  const date = line.updated_at ?? line.created_at;
+  return date ? Date.parse(date) : -Infinity;
+}
+
+/** Group by robot serial, with the newest changes first within each robot and unassigned harnesses last. */
 export function pickerLines(lines: LibraryHarness[], model: string, harness: "authored" | "codex"): LibraryHarness[] {
-  return lines.filter((line) => line.model === model && harnessKind(line.interface) === harness && line.revisions.length > 0);
+  return lines
+    .filter((line) => line.model === model && harnessKind(line.interface) === harness && line.revisions.length > 0)
+    .sort((a, b) => {
+      if (a.robot_serial && !b.robot_serial) return -1;
+      if (b.robot_serial && !a.robot_serial) return 1;
+      const byRobot = (a.robot_serial ?? "").localeCompare(b.robot_serial ?? "", undefined, { numeric: true });
+      return byRobot || lastChanged(b) - lastChanged(a) || a.id.localeCompare(b.id);
+    });
 }
 
 export function picked(line: LibraryHarness, revision: number): PickedHarness {

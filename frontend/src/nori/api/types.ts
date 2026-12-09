@@ -890,6 +890,12 @@ export interface components {
             compute: components["schemas"]["ComputeSummary"];
             agent_tokens: components["schemas"]["AgentTokensSummary"];
             limits: components["schemas"]["TierLimitsSummary"] | null;
+            /**
+             * Unmetered
+             * @description True = the gates do not refuse this customer; the allowed_* fields are not a ceiling.
+             * @default false
+             */
+            unmetered?: boolean;
         };
         /** ComputeSummary */
         ComputeSummary: {

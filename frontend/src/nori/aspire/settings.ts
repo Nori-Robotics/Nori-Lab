@@ -55,6 +55,7 @@ export interface AgentSettings {
   stopOnClose: boolean;
   homeFirst: boolean;
   allowBase: boolean;
+  allowNamedNavigation: boolean;   // drive to saved map waypoints (go_to); needs allowBase
   recordEpisode: boolean;
   useFacts: boolean;
   useLearnedEntries: boolean;
@@ -70,7 +71,7 @@ export interface AgentSettings {
 export const DEFAULT_SETTINGS: AgentSettings = {
   model: MODELS[0].id, effort: "medium", modelSpeed: "standard", harness: "nori",
   speed: 0.3, llmCalls: 80, seconds: 900, tableZ: "", depthModel: DEPTH_MODELS[0].id, worldMap: false, showThinking: true,
-  stopOnClose: true, homeFirst: true, allowBase: false, recordEpisode: true, useFacts: true, useLearnedEntries: true, learn: true, primitives: "position", continueS: 0, iterateHarness: false, iterationAttempts: 6, resetTask: "",
+  stopOnClose: true, homeFirst: true, allowBase: false, allowNamedNavigation: false, recordEpisode: true, useFacts: true, useLearnedEntries: true, learn: true, primitives: "position", continueS: 0, iterateHarness: false, iterationAttempts: 6, resetTask: "",
 };
 
 const KEY = "nori_agent_settings";
@@ -126,7 +127,7 @@ export function taskFields(s: AgentSettings, harness?: PickedHarness | null, res
   return {
     budget: { seconds: clamp(s.seconds, SECONDS), llm_calls: clamp(s.llmCalls, LLM_CALLS) },
     constraints: {
-      operator_presence: s.stopOnClose, home: s.homeFirst, allow_base: s.allowBase, record_episode: s.recordEpisode, learn: !s.iterateHarness && s.learn,
+      operator_presence: s.stopOnClose, home: s.homeFirst, allow_base: s.allowBase, allow_named_navigation: s.allowBase && s.allowNamedNavigation, record_episode: s.recordEpisode, learn: !s.iterateHarness && s.learn,
       use_facts: s.useFacts, use_learned_entries: !s.iterateHarness && s.useLearnedEntries,
       speed_factor: clamp(s.speed, SPEED), ...depth, show_thinking: s.showThinking,
       model: s.model, reasoning_effort: s.effort, model_speed: s.modelSpeed, harness: s.iterateHarness ? "codex-iteration-loop" : s.harness,

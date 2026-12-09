@@ -620,6 +620,10 @@ const Agent = () => {
                       <input type="checkbox" checked={settings.allowBase} onChange={(e) => tune({ allowBase: e.target.checked })} />
                       allow base movement
                     </label>
+                    <label className="flex items-center gap-1.5" title="Let the agent drive to saved map waypoints (go_to). Needs base movement on, and waypoints already saved on the robot's map.">
+                      <input type="checkbox" disabled={!settings.allowBase} checked={settings.allowBase && settings.allowNamedNavigation} onChange={(e) => tune({ allowNamedNavigation: e.target.checked })} />
+                      allow navigation
+                    </label>
                     <label className="flex items-center gap-1.5" title="Record this run as a dataset episode, labelled with the agent's verdict. A cancelled run is discarded. The transcript shows what happened to the recording.">
                       <input type="checkbox" checked={settings.recordEpisode} onChange={(e) => tune({ recordEpisode: e.target.checked })} />
                       record episode

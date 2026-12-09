@@ -154,6 +154,18 @@ describe("the account's harness library", () => {
       .toEqual(["other-robot", "newer", "older", "undated", "unassigned"]);
   });
 
+  it("orders a robot's harnesses by their newest version, not by when the line was last touched", async () => {
+    const { pickerLines } = await import("./harnesses");
+    const made = (...dates: string[]) => dates.map((created_at, i) => ({ ...line().revisions[0], id: `v${i}`, revision: i + 1, created_at }));
+    const touched = "2026-12-09T17:20:00Z";               // a rename, archive or the date fix moved every updated_at here
+    const lines = [
+      line({ id: "dec3", updated_at: touched, revisions: made("2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z") }),
+      line({ id: "dec5", updated_at: "2026-12-05T11:00:00Z", revisions: made("2026-12-05T10:00:00Z") }),
+      line({ id: "dec4", updated_at: touched, revisions: made("2026-12-04T10:00:00Z") }),
+    ];
+    expect(pickerLines(lines, "gpt-6.2-astra", "codex").map((l) => l.id)).toEqual(["dec5", "dec4", "dec3"]);
+  });
+
   it("imports an exported file or a bare snapshot for the selected model only", async () => {
     const { parseHarnessFile } = await import("./harnesses");
     const snapshot = { version: 1, interface: "codex-toolbox-v1", model: "gpt-6.2-astra", revision: 6, tools: [] };

@@ -72,12 +72,17 @@ export function harnessTitle(line: { name: string }, revision: number): string {
   return `r${revision} · ${line.name}`;
 }
 
+/** When a harness last gained a version: its newest version's creation time, i.e. when that toolbox was made. The
+ * line's own timestamps are only a fallback for versions without a time, because updated_at also moves on a rename,
+ * an archive or a data correction (the 2026-12-09 date fix stamped one moment on nearly every harness). */
 function lastChanged(line: LibraryHarness): number {
+  const made = line.revisions.map((v) => (v.created_at ? Date.parse(v.created_at) : NaN)).filter(Number.isFinite);
+  if (made.length) return Math.max(...made);
   const date = line.updated_at ?? line.created_at;
   return date ? Date.parse(date) : -Infinity;
 }
 
-/** Group by robot serial, with the newest changes first within each robot and unassigned harnesses last. */
+/** Group by robot serial, with the newest version first within each robot and unassigned harnesses last. */
 export function pickerLines(lines: LibraryHarness[], model: string, harness: "authored" | "codex"): LibraryHarness[] {
   return lines
     .filter((line) => line.model === model && harnessKind(line.interface) === harness && line.revisions.length > 0)

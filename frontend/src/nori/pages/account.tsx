@@ -265,10 +265,17 @@ const Account = () => {
 
           {billing.billing_tier === "free" && (
             <p className="pt-1 text-xs text-nori-h5c564b">
+              {/* The robot clause is appended only when the backend still sends a
+                  cap. No tier caps robots any more, so it is normally absent —
+                  without this guard the line read "undefined robots". */}
               Free plan{billing.limits
                 ? ` — training jobs up to ${Math.round(
                     billing.limits.max_job_timeout_seconds / 60
-                  )} min, ${billing.limits.max_robots} robots`
+                  )} min${
+                    billing.limits.max_robots != null
+                      ? `, ${billing.limits.max_robots} robots`
+                      : ""
+                  }`
                 : ""}. Pro ($20/mo) with higher limits is coming soon.
             </p>
           )}

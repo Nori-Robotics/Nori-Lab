@@ -1662,7 +1662,8 @@ export interface BillingSummary {
   limits: {
     max_job_timeout_seconds: number;
     max_concurrent_jobs: number;
-    max_robots: number;
+    /** null = no robot cap (now every tier). */
+    max_robots: number | null;
   } | null;
   /**
    * True = the gates do not refuse this customer (migration 065's is_unmetered:

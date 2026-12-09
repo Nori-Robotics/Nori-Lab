@@ -1390,7 +1390,8 @@ export interface components {
             /** Max Concurrent Jobs */
             max_concurrent_jobs: number;
             /** Max Robots */
-            max_robots: number;
+            /** null = no robot cap (now every tier). */
+    max_robots: number | null;
         };
         /** TrainingJob */
         TrainingJob: {

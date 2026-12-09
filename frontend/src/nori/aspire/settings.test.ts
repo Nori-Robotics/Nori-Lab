@@ -141,6 +141,19 @@ describe("the account's harness library", () => {
     expect(resultsLabel({ runs: 6, success: 4, failure: 1, uncertain: 1 })).toBe("4/6 verified");
   });
 
+  it("sorts by robot serial, then newest change, with unassigned harnesses last", async () => {
+    const { pickerLines } = await import("./harnesses");
+    const lines = [
+      line({ id: "unassigned", robot_serial: null, updated_at: "2026-12-09T12:00:00Z" }),
+      line({ id: "undated" }),
+      line({ id: "older", created_at: "2026-12-05T12:00:00Z" }),
+      line({ id: "other-robot", robot_serial: "NORI-A3-1005" }),
+      line({ id: "newer", created_at: "2026-12-01T12:00:00Z", updated_at: "2026-12-08T12:00:00Z" }),
+    ];
+    expect(pickerLines(lines, "gpt-6.2-astra", "codex").map((l) => l.id))
+      .toEqual(["other-robot", "newer", "older", "undated", "unassigned"]);
+  });
+
   it("imports an exported file or a bare snapshot for the selected model only", async () => {
     const { parseHarnessFile } = await import("./harnesses");
     const snapshot = { version: 1, interface: "codex-toolbox-v1", model: "gpt-6.2-astra", revision: 6, tools: [] };

@@ -240,8 +240,9 @@ describe("the account's harness library", () => {
           calls.push(`sync ${after ?? "start"}`);
           return after ? { tasks: 1, stored: 0, next: null } : { tasks: 20, stored: 7, next: "2026-12-02" };
         }),
-        importHarness: vi.fn(async ({ name, created_at }: { name?: string; created_at?: string }) => {
+        importHarness: vi.fn(async ({ name, created_at, keep_deleted }: { name?: string; created_at?: string; keep_deleted?: boolean }) => {
           calls.push(`import ${name}`);
+          expect(keep_deleted).toBe(true);                                     // never revives a deleted harness
           expect(created_at).toMatch(/^2026-12-0[34]T00:00:00\.000Z$/);        // each copy keeps when it was made
           if (name === "run b" && fail) throw new Error("network");
           return { created: name === "run a" };
@@ -252,7 +253,8 @@ describe("the account's harness library", () => {
       expect(browserHarnessesMoved("alice")).toBe(false);
       fail = false;
       api.importHarness.mockImplementationOnce(async () => { throw new ApiError("invalid", 422, null); });
-      expect(await moveToAccount(api, "alice")).toMatchObject({ imported: 0, skipped: 1, failed: 0 });
+      api.importHarness.mockImplementationOnce(async () => { throw new ApiError("deleted by its owner", 410, null); });
+      expect(await moveToAccount(api, "alice")).toMatchObject({ imported: 0, skipped: 2, failed: 0 });
       expect(browserHarnessesMoved("alice")).toBe(true);
       expect(browserHarnessesMoved("bob")).toBe(false);
       expect(localStorage.getItem("nori:agent-harness:alice:gpt-6.2-astra:a")).not.toBeNull();     // browser copies stay

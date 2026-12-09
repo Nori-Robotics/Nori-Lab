@@ -2139,6 +2139,7 @@ class NoriHarnessImportBody(BaseModel):
     task: str = ""
     robot_serial: str | None = None
     created_at: str | None = None
+    keep_deleted: bool | None = None
 
 
 class NoriHarnessUpdateBody(BaseModel):

@@ -123,7 +123,7 @@ export function aspireApi(baseUrl: string, fetcher: Fetcher) {
     harnessRevision: (id: string, revision: number) =>
       req<{ id: string; harness_id: string; revision: number; label: string; created_at: string | null; snapshot: HarnessSnapshot }>(
         `/nori/aspire/harnesses/${encodeURIComponent(id)}/revisions/${revision}`, { action: "Read the harness" }),
-    importHarness: (body: { snapshot: HarnessSnapshot; name?: string; task?: string; robot_serial?: string; created_at?: string }) =>
+    importHarness: (body: { snapshot: HarnessSnapshot; name?: string; task?: string; robot_serial?: string; created_at?: string; keep_deleted?: boolean }) =>
       req<{ harness_id: string; revision: number; revision_id: string; created: boolean }>(
         "/nori/aspire/harnesses", { method: "POST", body, action: "Save the harness" }),
     updateHarness: (id: string, body: { name?: string; archived?: boolean }) =>

@@ -139,7 +139,7 @@ export function HarnessSettings({ settings, tune, owner, api, selected, onSelect
     try {
       const r = await moveToAccount(api, owner, setMoving);
       toast({ title: `Stored ${r.stored} versions from ${r.tasks} past runs and uploaded ${r.imported} browser harnesses`
-        + (r.skipped ? ` (${r.skipped} invalid skipped)` : "") + (r.failed ? `; ${r.failed} failed, try again.` : ".") });
+        + (r.skipped ? ` (${r.skipped} skipped: deleted or invalid)` : "") + (r.failed ? `; ${r.failed} failed, try again.` : ".") });
       if (!r.failed) setMove({ offered: false, local: 0 });
       await refresh();
     } catch (e) {

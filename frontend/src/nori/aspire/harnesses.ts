@@ -151,7 +151,7 @@ export function browserHarnessesMoved(owner: string): boolean {
 
 export interface HarnessMover {
   syncHarnesses: (body: { after?: string | null; limit?: number }) => Promise<{ tasks: number; stored: number; next: string | null }>;
-  importHarness: (body: { snapshot: HarnessSnapshot; name?: string; created_at?: string }) => Promise<{ created: boolean }>;
+  importHarness: (body: { snapshot: HarnessSnapshot; name?: string; created_at?: string; keep_deleted?: boolean }) => Promise<{ created: boolean }>;
 }
 
 export interface MoveResult { tasks: number; stored: number; imported: number; skipped: number; failed: number }
@@ -172,11 +172,12 @@ export async function moveToAccount(api: HarnessMover, owner: string, progress?:
   for (const [i, entry] of local.entries()) {
     progress?.(`Uploading browser harnesses ${i + 1}/${local.length}…`);
     try {
-      const body = { snapshot: entry.snapshot, name: entry.label, ...(entry.created_at ? { created_at: entry.created_at } : {}) };
+      // keep_deleted: an old browser copy of a harness the owner has since deleted must not bring it back.
+      const body = { snapshot: entry.snapshot, name: entry.label, keep_deleted: true, ...(entry.created_at ? { created_at: entry.created_at } : {}) };
       if ((await api.importHarness(body)).created) result.imported += 1;
     } catch (e) {
-      // 422: the backend refuses this snapshot for good (an old, invalid toolbox); anything else may work next time.
-      if (e instanceof ApiError && e.status === 422) result.skipped += 1; else result.failed += 1;
+      // 422: an old, invalid toolbox; 410: one its owner deleted. Both are final; anything else may work next time.
+      if (e instanceof ApiError && (e.status === 422 || e.status === 410)) result.skipped += 1; else result.failed += 1;
     }
   }
   if (!result.failed) {

@@ -1,6 +1,10 @@
-import { TERMINAL, type TaskRecord } from "./api";
+// NORI: the account's harness library (Nori-Backend routes/aspire_harnesses.py, migration 063). Harnesses used to live
+// only in this browser's localStorage; the backend now stores every task's toolboxes per account and a task starts from
+// a stored version by reference. What remains of localStorage here is read-only, for the one-time move.
 
-// Each task owns a local copy. Editing a reloaded harness in another task preserves the original.
+import { ApiError } from "@/lib/apiClient";
+
+// One toolbox, exactly as the worker receives it (constraints.saved_harness).
 export interface HarnessSnapshot {
   version: 1;
   interface?: "robot-sdk-v1" | "nori-primitives-v1" | "codex-toolbox-v1";
@@ -9,103 +13,160 @@ export interface HarnessSnapshot {
   tools: { name: string; description: string; source: string }[];
 }
 
+/** The exported JSON shape (Copy / Import), also what older Lab builds kept in localStorage. */
 export interface SavedHarness {
   id: string;
   label: string;
-  created_at?: string; // ISO timestamp; older exports may omit it.
+  created_at?: string;
   snapshot: HarnessSnapshot;
 }
 
-/** The picker's name for a saved harness. Lab archives each run's harness under its goal text, so the revision is
- * what tells apart the versions of one task. */
-export function harnessTitle(entry: SavedHarness): string {
-  return `r${entry.snapshot.revision} · ${entry.label}`;
+export interface HarnessResults { runs: number; success: number; failure: number; uncertain: number }
+
+/** One stored version (no code; the snapshot is fetched only to start, copy or export it). */
+export interface HarnessRevision {
+  id: string;
+  revision: number;
+  tool_names: string[];
+  bytes: number;
+  source: "import" | "task" | "iteration";
+  source_task_id: string | null;
+  parent_revision_id: string | null;
+  created_at: string | null;
+  results: HarnessResults;
+}
+
+/** A named line of versions: r3 -> r4 -> r5. A different child of the same version starts its own line (a fork). */
+export interface LibraryHarness {
+  id: string;
+  name: string;
+  model: string;
+  interface: NonNullable<HarnessSnapshot["interface"]>;
+  task: string;
+  robot_serial: string | null;
+  archived: boolean;
+  archived_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  latest_revision: number | null;
+  revisions: HarnessRevision[];
+}
+
+/** The version a task starts from. The backend checks ownership and hands the worker its snapshot. */
+export interface PickedHarness {
+  harness_id: string;
+  revision: number;
+  model: string;
+  interface: LibraryHarness["interface"];
+  name: string;
 }
 
 export const HARNESSES_CHANGED = "nori-agent-harnesses-changed";
-// A late task-status poll may still try to archive a harness after the user deletes it.
-const DELETED = "null";
 
-function prefix(owner: string, model: string) {
-  return `nori:agent-harness:${encodeURIComponent(owner)}:${model}:`;
+export function harnessKind(iface: HarnessSnapshot["interface"]): "codex" | "authored" {
+  return iface === "codex-toolbox-v1" ? "codex" : "authored";
 }
 
-function parse(value: string | null, model: string): SavedHarness | null {
-  if (!value || value === DELETED) return null;
+/** The picker's name for a version: the revision tells apart the versions of one line. */
+export function harnessTitle(line: { name: string }, revision: number): string {
+  return `r${revision} · ${line.name}`;
+}
+
+/** The lines the picker offers for this model and harness kind, most recently changed first. */
+export function pickerLines(lines: LibraryHarness[], model: string, harness: "authored" | "codex"): LibraryHarness[] {
+  return lines.filter((line) => line.model === model && harnessKind(line.interface) === harness && line.revisions.length > 0);
+}
+
+export function picked(line: LibraryHarness, revision: number): PickedHarness {
+  return { harness_id: line.id, revision, model: line.model, interface: line.interface, name: line.name };
+}
+
+/** "4/6 verified" once a version has graded runs; "2 runs" while none is graded; "" before any run. */
+export function resultsLabel(r: HarnessResults): string {
+  if (!r.runs) return "";
+  const graded = r.success + r.failure + r.uncertain;
+  return graded ? `${r.success}/${graded} verified` : `${r.runs} run${r.runs === 1 ? "" : "s"}`;
+}
+
+/** An imported file: the exported shape ({label, snapshot}) or a bare snapshot. */
+export function parseHarnessFile(text: string, model: string): { name: string; snapshot: HarnessSnapshot } {
+  let doc: unknown;
+  try { doc = JSON.parse(text); } catch { throw new Error("This file is not harness JSON."); }
+  const entry = doc as Partial<SavedHarness> & Partial<HarnessSnapshot>;
+  const snapshot = (entry?.snapshot ?? entry) as HarnessSnapshot;
+  if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.tools) || !Number.isInteger(snapshot.revision)) {
+    throw new Error("This file is not harness JSON.");
+  }
+  if (snapshot.model !== model) throw new Error("Choose a harness JSON exported for the selected model.");
+  return { name: typeof entry.label === "string" ? entry.label : "", snapshot };
+}
+
+// ------------------------------------------------------------------------------------------- legacy browser storage
+const legacyPrefix = (owner: string) => `nori:agent-harness:${encodeURIComponent(owner)}:`;
+const movedKey = (owner: string) => `nori:agent-harness-moved:${encodeURIComponent(owner)}`;
+
+function parseLegacy(value: string | null): SavedHarness | null {
+  if (!value || value === "null") return null;     // "null" = deleted in an older build
   try {
     const entry = JSON.parse(value);
     const s = entry?.snapshot;
-    if (typeof entry.id === "string" && typeof entry.label === "string" && s?.version === 1 && s.model === model
-      && Number.isInteger(s.revision) && Array.isArray(s.tools) && (s.tools.length > 0 || s.interface === "codex-toolbox-v1")
+    if (typeof entry.id === "string" && typeof entry.label === "string" && s?.version === 1 && typeof s.model === "string"
+      && Number.isInteger(s.revision) && Array.isArray(s.tools) && s.tools.length > 0
       && s.tools.every((t: HarnessSnapshot["tools"][number]) =>
         t && typeof t.name === "string" && typeof t.description === "string" && typeof t.source === "string")) {
-      if (typeof entry.created_at !== "string" || !Number.isFinite(Date.parse(entry.created_at))) delete entry.created_at;
       return entry;
     }
   } catch { /* ignore an unreadable entry */ }
   return null;
 }
 
-export function saveHarness(owner: string, id: string, label: string, snapshot: HarnessSnapshot, createdAt?: string | null) {
-  const key = prefix(owner, snapshot.model) + id;
-  const stored = localStorage.getItem(key);
-  if (stored === DELETED) return;
-  const prior = parse(stored, snapshot.model);
-  // A legacy entry can gain a known timestamp, including from a late task poll.
-  // Only a newly authored harness gets the local clock as a fallback.
-  let created_at = prior?.created_at ?? createdAt ?? undefined;
-  if (!prior && createdAt === undefined) created_at = new Date().toISOString();
-  const entry = prior && prior.snapshot.revision >= snapshot.revision ? prior : { id, label, snapshot };
-  if (prior && entry === prior && created_at === prior.created_at) return;
-  localStorage.setItem(key, JSON.stringify({ ...entry, created_at }));
-  window.dispatchEvent(new Event(HARNESSES_CHANGED));
-}
-
-export function importCodexHarness(owner: string, model: string, json: string): string {
-  const entry = parse(json, model);
-  if (entry?.snapshot.interface !== "codex-toolbox-v1") throw new Error("Choose a Codex harness JSON exported for the selected model.");
-  const id = crypto.randomUUID();
-  saveHarness(owner, id, entry.label, entry.snapshot, entry.created_at ?? null);
-  return id;
-}
-
-export async function copyHarness(owner: string, model: string, id: string) {
-  const entry = parse(localStorage.getItem(prefix(owner, model) + id), model);
-  if (!entry) throw new Error("Harness is unavailable.");
-  await navigator.clipboard.writeText(JSON.stringify(entry, null, 2));
-}
-
-export function deleteHarness(owner: string, model: string, id: string) {
-  localStorage.setItem(prefix(owner, model) + id, DELETED);
-  window.dispatchEvent(new Event(HARNESSES_CHANGED));
-}
-
-export function listHarnesses(owner: string, model: string, harness: "authored" | "codex" = "authored"): SavedHarness[] {
-  const group = prefix(owner, model);
-  const entries: SavedHarness[] = [];
+/** Non-empty harnesses an older Lab build saved in this browser for this account, every model. */
+export function browserHarnesses(owner: string): SavedHarness[] {
+  const group = legacyPrefix(owner);
+  const out: SavedHarness[] = [];
   for (const key of Object.keys(localStorage)) {
     if (!key.startsWith(group)) continue;
-    const entry = parse(localStorage.getItem(key), model);
-    if (entry && (entry.snapshot.tools.length > 0 || harness === "codex") && (entry.snapshot.interface === "codex-toolbox-v1") === (harness === "codex")) entries.push(entry);
+    const entry = parseLegacy(localStorage.getItem(key));
+    if (entry) out.push(entry);
   }
-  return entries.sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+  return out.sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? "") || a.id.localeCompare(b.id));
 }
 
-const pendingPrefix = (owner: string) => `nori:pending-harness:${encodeURIComponent(owner)}:`;
-
-export function rememberHarnessTask(owner: string, id: string) {
-  localStorage.setItem(pendingPrefix(owner) + id, id);
+export function browserHarnessesMoved(owner: string): boolean {
+  try { return localStorage.getItem(movedKey(owner)) === "1"; } catch { return true; }
 }
 
-export function pendingHarnessTasks(owner: string): string[] {
-  const prefix = pendingPrefix(owner);
-  return Object.keys(localStorage).filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+export interface HarnessMover {
+  syncHarnesses: (body: { after?: string | null; limit?: number }) => Promise<{ tasks: number; stored: number; next: string | null }>;
+  importHarness: (body: { snapshot: HarnessSnapshot; name?: string }) => Promise<{ created: boolean }>;
 }
 
-export function archiveTaskHarness(owner: string, record: TaskRecord) {
-  if (record.authored_harness) {
-    const createdAt = record.created == null ? undefined : new Date(record.created * 1000).toISOString();
-    saveHarness(owner, record.task_id, record.instruction, record.authored_harness, createdAt);
+export interface MoveResult { tasks: number; stored: number; imported: number; skipped: number; failed: number }
+
+/** The one-time move: store every past task's toolboxes first (oldest first, so versions keep their lineage), then
+ * upload what exists only in this browser. Both are idempotent: identical content is stored once per account. The
+ * browser copies stay where they are; only a fully successful move is remembered. */
+export async function moveToAccount(api: HarnessMover, owner: string, progress?: (text: string) => void): Promise<MoveResult> {
+  const result: MoveResult = { tasks: 0, stored: 0, imported: 0, skipped: 0, failed: 0 };
+  let after: string | null = null;
+  do {
+    const page = await api.syncHarnesses({ after, limit: 20 });
+    result.tasks += page.tasks; result.stored += page.stored;
+    after = page.next;
+    progress?.(`Stored toolboxes from ${result.tasks} past runs…`);
+  } while (after);
+  const local = browserHarnesses(owner);
+  for (const [i, entry] of local.entries()) {
+    progress?.(`Uploading browser harnesses ${i + 1}/${local.length}…`);
+    try {
+      if ((await api.importHarness({ snapshot: entry.snapshot, name: entry.label })).created) result.imported += 1;
+    } catch (e) {
+      // 422: the backend refuses this snapshot for good (an old, invalid toolbox); anything else may work next time.
+      if (e instanceof ApiError && e.status === 422) result.skipped += 1; else result.failed += 1;
+    }
   }
-  if (TERMINAL.has(record.status)) localStorage.removeItem(pendingPrefix(owner) + record.task_id);
+  if (!result.failed) {
+    try { localStorage.setItem(movedKey(owner), "1"); } catch { /* the banner shows again; moving twice is harmless */ }
+  }
+  return result;
 }

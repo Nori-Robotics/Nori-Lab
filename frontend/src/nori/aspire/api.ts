@@ -7,7 +7,7 @@
 // `frame` events. Events are polled as JSON rather than streamed as SSE so one code path works
 // through the proxy and directly.
 
-import type { HarnessSnapshot } from "./harnesses";
+import type { HarnessSnapshot, LibraryHarness } from "./harnesses";
 import { noriRequest } from "@/nori/api/client";
 import { ApiError, type Fetcher } from "@/lib/apiClient";
 
@@ -116,6 +116,21 @@ export function aspireApi(baseUrl: string, fetcher: Fetcher) {
       req<{ status: string }>(`/nori/aspire/tasks/${id}/cancel`, { method: "POST", body: { reason }, action: "Stop the agent" }),
     presence: (id: string) =>
       req<{ ok: boolean; status: TaskStatus }>(`/nori/aspire/tasks/${id}/presence`, { method: "POST", action: "Keep the task supervised" }),
+    // The account's harness library (migration 063).
+    harnesses: (model: string, includeArchived = false) =>
+      req<{ harnesses: LibraryHarness[] }>(
+        `/nori/aspire/harnesses?model=${encodeURIComponent(model)}&include_archived=${includeArchived}`, { action: "Load your harnesses" }),
+    harnessRevision: (id: string, revision: number) =>
+      req<{ id: string; harness_id: string; revision: number; label: string; created_at: string | null; snapshot: HarnessSnapshot }>(
+        `/nori/aspire/harnesses/${encodeURIComponent(id)}/revisions/${revision}`, { action: "Read the harness" }),
+    importHarness: (body: { snapshot: HarnessSnapshot; name?: string; task?: string; robot_serial?: string }) =>
+      req<{ harness_id: string; revision: number; revision_id: string; created: boolean }>(
+        "/nori/aspire/harnesses", { method: "POST", body, action: "Save the harness" }),
+    updateHarness: (id: string, body: { name?: string; archived?: boolean }) =>
+      req<LibraryHarness>(`/nori/aspire/harnesses/${encodeURIComponent(id)}`, { method: "PATCH", body, action: "Change the harness" }),
+    syncHarnesses: (body: { after?: string | null; limit?: number }) =>
+      req<{ tasks: number; stored: number; next: string | null }>(
+        "/nori/aspire/harnesses/sync", { method: "POST", body, action: "Store past runs' harnesses" }),
     notes: (robot: string) =>
       req<RobotNotes>(`/nori/aspire/robots/${encodeURIComponent(robot)}/notes`, { action: "Read what the agent has learned" }),
     entryAction: (robot: string, topic: string, title: string, body: EntryAction) =>

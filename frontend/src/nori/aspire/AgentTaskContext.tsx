@@ -10,7 +10,7 @@ import { useApi } from "@/contexts/ApiContext";
 import { useTeleopSession } from "@/nori/TeleopSessionContext";
 import { useNori } from "@/nori/NoriContext";
 import { aspireApi, TERMINAL, type TaskStatus } from "@/nori/aspire/api";
-import { archiveTaskHarness, pendingHarnessTasks } from "./harnesses";
+import { HARNESSES_CHANGED } from "./harnesses";
 import { backgroundTick, holdAwake } from "@/nori/aspire/backgroundTick";
 
 const PRESENCE_MS = 2000;       // the backend cancels after 6 s without a check-in
@@ -41,7 +41,6 @@ export const AgentTaskProvider = ({ children }: { children: ReactNode }) => {
   const [task, setTask] = useState<Tracked | null>(restore);
   const [status, setStatus] = useState<TaskStatus | null>(null);
   const [harnessError, setHarnessError] = useState<string | null>(null);
-  const owner = customer?.id;
   const robot = activeRobotSerial ?? customer?.robot_serial_number ?? "the robot";
   const finished = status !== null && TERMINAL.has(status);
   const active = !!task && status !== null && !finished;
@@ -60,47 +59,34 @@ export const AgentTaskProvider = ({ children }: { children: ReactNode }) => {
       if (task.presence && !finished) void api.presence(task.id).catch(() => { /* retried next tick */ });
       if (reading) return;
       reading = true;
-      void api.task(task.id).then((r) => {
+      void api.task(task.id).then(async (r) => {
         if (stale) return;
-        if (r.authored_harness || r.constraints?.harness === "authored" || r.constraints?.harness === "codex" || r.constraints?.harness === "codex-iteration-loop") {
+        setStatus(r.status);
+        // Nori-Backend saves every hosted run's harness to the account. A run on the local worker never reaches it,
+        // so its final harness is saved from here; while that fails, harnessError keeps this tick (and the retry)
+        // going. Identical content is stored once, so a repeat is harmless.
+        if (TERMINAL.has(r.status) && task.id.startsWith("t-") && r.authored_harness?.tools.length) {
           try {
-            if (!owner) throw new Error("Waiting for account");
-            archiveTaskHarness(owner, r);
+            await api.importHarness({ snapshot: r.authored_harness, name: r.instruction, task: r.instruction, robot_serial: r.robot });
             setHarnessError(null);
           } catch {
-            setHarnessError("Could not save the harness on this device. Check browser storage. Saving will retry.");
+            setHarnessError("Could not save this run's harness to your account. Retrying.");
           }
         }
-        setStatus(r.status);
       }).catch(() => { /* retried next tick */ }).finally(() => { reading = false; });
     };
     tick();
     const stop = backgroundTick(PRESENCE_MS, tick);
     return () => { stale = true; stop(); };
-  }, [api, task, finished, owner, harnessError]);
+  }, [api, task, finished, harnessError]);
 
-  // Finish archiving runs started in a tab that has since closed, without taking over their presence check-ins.
+  // The backend saves a run's harness just after the run ends: refresh the harness picker then, and once more later.
   useEffect(() => {
-    if (!owner) return;
-    let closed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function recover(account: string) {
-      try {
-        const ids = pendingHarnessTasks(account).filter((id) => id !== task?.id);
-        if (!ids.length) return;
-        for (const id of ids) {
-          if (closed) return;
-          try {
-            const record = await api.task(id);
-            if (!closed) archiveTaskHarness(account, record);
-          } catch { /* retry this run independently of other pending runs */ }
-        }
-      } catch { /* a later read can recover the saved task */ }
-      if (!closed) timer = setTimeout(() => void recover(account), 10000);
-    }
-    void recover(owner);
-    return () => { closed = true; clearTimeout(timer); };
-  }, [api, owner, task?.id]);
+    if (!finished) return;
+    const changed = () => window.dispatchEvent(new Event(HARNESSES_CHANGED));
+    const timers = [setTimeout(changed, 3000), setTimeout(changed, 15000)];
+    return () => timers.forEach(clearTimeout);
+  }, [finished]);
 
   useEffect(() => {
     if (!finished || harnessError) return;

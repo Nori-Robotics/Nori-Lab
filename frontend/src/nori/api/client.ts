@@ -1664,6 +1664,16 @@ export interface BillingSummary {
     max_concurrent_jobs: number;
     max_robots: number;
   } | null;
+  /**
+   * True = the gates do not refuse this customer (migration 065's is_unmetered:
+   * customers.is_staff, or billing_tier = 'admin'). The used/consumed figures
+   * above stay exact; the allowed_* ones are leftovers no gate consults, so the
+   * UI must not render them as a ceiling.
+   *
+   * Optional because it is additive: a backend deployed before 065 omits it, and
+   * `undefined` must read as metered. Check `=== true`, never truthiness.
+   */
+  unmetered?: boolean;
 }
 
 /** GET /nori/billing/summary — tier + monthly compute + agent-token budgets. */

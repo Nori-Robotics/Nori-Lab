@@ -36,6 +36,7 @@ const TIER_LABELS: Record<string, string> = {
   free: "Free",
   pro: "Pro — $20/mo",
   developer: "Developer (contract)",
+  admin: "Admin (internal)",
 };
 
 /** Thin usage bar: green under the soft line, amber near it, red at the cap. */
@@ -51,6 +52,45 @@ const UsageBar = ({ used, allowed }: { used: number; allowed: number }) => {
     </div>
   );
 };
+
+/**
+ * One usage line.
+ *
+ * Unmetered accounts (billing.unmetered — is_staff or the admin tier) show the
+ * figure on its own: no "/ ceiling", no bar. The backend still sends the
+ * allowed_* numbers, because dropping them would break older clients, but for
+ * these accounts they are leftovers the gates no longer consult — rendering
+ * them would state a limit that does not exist, and a bar would fill toward it.
+ * The USED number is the point of the panel and is exact either way.
+ */
+const UsageRow = ({
+  label,
+  used,
+  allowed,
+  format,
+  unmetered,
+}: {
+  label: string;
+  used: number;
+  allowed: number;
+  format: (n: number) => string;
+  unmetered: boolean;
+}) => (
+  <div>
+    <div className="flex justify-between gap-4 text-sm">
+      <span className="text-nori-h5c564b">{label}</span>
+      <span className="font-medium text-nori-h14131a">
+        {format(used)}
+        {unmetered ? (
+          <span className="ml-1.5 text-xs font-normal text-nori-h5c564b">used</span>
+        ) : (
+          <> / {format(allowed)}</>
+        )}
+      </span>
+    </div>
+    {!unmetered && <UsageBar used={used} allowed={allowed} />}
+  </div>
+);
 
 const Row = ({ label, value }: { label: string; value: React.ReactNode }) => (
   <div className="flex justify-between gap-4 py-1.5 text-sm">
@@ -134,6 +174,12 @@ const Account = () => {
     navigate("/nori/sign-in", { replace: true });
   };
 
+  // `unmetered` is optional in the schema: a backend deployed before it exists
+  // simply omits it, and `=== true` keeps that case metered. Never infer it
+  // from billing_tier here — the server owns the definition (065's
+  // is_unmetered: is_staff OR tier='admin') and a second copy would drift.
+  const isUnmetered = billing?.unmetered === true;
+
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between">
@@ -160,62 +206,53 @@ const Account = () => {
           eyebrow="billing"
           title="Usage this month"
           titleExtra={
-            <HelpTip label="About your usage limits">
-              As thanks for supporting Nori early, please contact Nori support and we are
-              happy to raise your default limits for free.
-            </HelpTip>
+            isUnmetered ? (
+              <HelpTip label="About this account">
+                This is an internal account with no compute or token limits. Usage is
+                still recorded in full so it can be reviewed per month.
+              </HelpTip>
+            ) : (
+              <HelpTip label="About your usage limits">
+                As thanks for supporting Nori early, please contact Nori support and we are
+                happy to raise your default limits for free.
+              </HelpTip>
+            )
           }
           bodyClassName="space-y-3"
         >
-          <div>
-            <div className="flex justify-between gap-4 text-sm">
-              <span className="text-nori-h5c564b">Training compute</span>
-              <span className="font-medium text-nori-h14131a">
-                {fmtSeconds(
-                  billing.compute.consumed_seconds_this_month +
-                    billing.compute.reserved_seconds_this_month
-                )}{" "}
-                / {fmtSeconds(billing.compute.allowed_seconds_per_month)}
-              </span>
-            </div>
-            <UsageBar
-              used={
-                billing.compute.consumed_seconds_this_month +
-                billing.compute.reserved_seconds_this_month
-              }
-              allowed={billing.compute.allowed_seconds_per_month}
-            />
-          </div>
+          <UsageRow
+            label="Training compute"
+            used={
+              billing.compute.consumed_seconds_this_month +
+              billing.compute.reserved_seconds_this_month
+            }
+            allowed={billing.compute.allowed_seconds_per_month}
+            format={fmtSeconds}
+            unmetered={isUnmetered}
+          />
 
-          <div>
-            <div className="flex justify-between gap-4 text-sm">
-              <span className="text-nori-h5c564b">Assistant tokens (today)</span>
-              <span className="font-medium text-nori-h14131a">
-                {fmtTokens(billing.agent_tokens.used_today)} /{" "}
-                {fmtTokens(billing.agent_tokens.allowed_today)}
-              </span>
-            </div>
-            <UsageBar
-              used={billing.agent_tokens.used_today}
-              allowed={billing.agent_tokens.allowed_today}
-            />
-          </div>
+          <UsageRow
+            label="Assistant tokens (today)"
+            used={billing.agent_tokens.used_today}
+            allowed={billing.agent_tokens.allowed_today}
+            format={fmtTokens}
+            unmetered={isUnmetered}
+          />
 
+          {/* Monthly tokens: metered accounts need BOTH figures to render a
+              ratio, so the row stays hidden pre-013/017 when allowed is null.
+              An unmetered account needs only the used figure — and that figure
+              is the whole point of this panel for them — so it shows as soon as
+              the backend can supply it. */}
           {billing.agent_tokens.used_this_month != null &&
-            billing.agent_tokens.allowed_per_month != null && (
-              <div>
-                <div className="flex justify-between gap-4 text-sm">
-                  <span className="text-nori-h5c564b">Assistant tokens (this month)</span>
-                  <span className="font-medium text-nori-h14131a">
-                    {fmtTokens(billing.agent_tokens.used_this_month)} /{" "}
-                    {fmtTokens(billing.agent_tokens.allowed_per_month)}
-                  </span>
-                </div>
-                <UsageBar
-                  used={billing.agent_tokens.used_this_month}
-                  allowed={billing.agent_tokens.allowed_per_month}
-                />
-              </div>
+            (isUnmetered || billing.agent_tokens.allowed_per_month != null) && (
+              <UsageRow
+                label="Assistant tokens (this month)"
+                used={billing.agent_tokens.used_this_month}
+                allowed={billing.agent_tokens.allowed_per_month ?? 0}
+                format={fmtTokens}
+                unmetered={isUnmetered}
+              />
             )}
 
           {billing.agent_tokens.hard_capped && (

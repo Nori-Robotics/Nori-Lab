@@ -630,6 +630,12 @@ class NoriClient:
 
         return self._request("PATCH", f"{API}/aspire/harnesses/{quote(harness_id, safe='')}", json=body)
 
+    def aspire_delete_harness(self, harness_id: str) -> dict[str, Any]:
+        """Delete a harness and all its versions for good; past runs will not store it again."""
+        from urllib.parse import quote
+
+        return self._request("DELETE", f"{API}/aspire/harnesses/{quote(harness_id, safe='')}")
+
     def aspire_sync_harnesses(self, body: dict[str, Any]) -> dict[str, Any]:
         """Store the toolboxes of the account's past tasks, a page at a time."""
         return self._request("POST", f"{API}/aspire/harnesses/sync", json=body)

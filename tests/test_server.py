@@ -352,6 +352,14 @@ def test_harness_library_proxy_forwards_each_call(client: TestClient, monkeypatc
     assert r.json()["args"] == [{"snapshot": snapshot, "name": "BOX", "task": ""}]
     r = client.patch("/nori/aspire/harnesses/h1", json={"archived": True}, headers=h)
     assert r.json()["args"] == ["h1", {"archived": True}]
+    r = client.post(
+        "/nori/aspire/harnesses", json={"snapshot": snapshot, "created_at": "2026-12-03T10:00:00Z"}, headers=h
+    )
+    assert r.json()["args"] == [
+        {"snapshot": snapshot, "name": "", "task": "", "created_at": "2026-12-03T10:00:00Z"}
+    ]
+    r = client.delete("/nori/aspire/harnesses/h1", headers=h)
+    assert r.json() == {"name": "aspire_delete_harness", "args": ["h1"]}
     r = client.post("/nori/aspire/harnesses/sync", json={"after": "2026-12-01T00:00:00+00:00"}, headers=h)
     assert r.json()["args"] == [{"after": "2026-12-01T00:00:00+00:00", "limit": 20}]
     assert ("jwt", "jwt-1") in calls

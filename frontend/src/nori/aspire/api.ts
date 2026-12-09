@@ -123,11 +123,15 @@ export function aspireApi(baseUrl: string, fetcher: Fetcher) {
     harnessRevision: (id: string, revision: number) =>
       req<{ id: string; harness_id: string; revision: number; label: string; created_at: string | null; snapshot: HarnessSnapshot }>(
         `/nori/aspire/harnesses/${encodeURIComponent(id)}/revisions/${revision}`, { action: "Read the harness" }),
-    importHarness: (body: { snapshot: HarnessSnapshot; name?: string; task?: string; robot_serial?: string }) =>
+    importHarness: (body: { snapshot: HarnessSnapshot; name?: string; task?: string; robot_serial?: string; created_at?: string }) =>
       req<{ harness_id: string; revision: number; revision_id: string; created: boolean }>(
         "/nori/aspire/harnesses", { method: "POST", body, action: "Save the harness" }),
     updateHarness: (id: string, body: { name?: string; archived?: boolean }) =>
       req<LibraryHarness>(`/nori/aspire/harnesses/${encodeURIComponent(id)}`, { method: "PATCH", body, action: "Change the harness" }),
+    /** Permanently removes a harness and all its versions; past runs will not store it again (backend 066). */
+    deleteHarness: (id: string) =>
+      req<{ deleted: boolean; harness_id: string; versions: number }>(
+        `/nori/aspire/harnesses/${encodeURIComponent(id)}`, { method: "DELETE", action: "Delete the harness" }),
     syncHarnesses: (body: { after?: string | null; limit?: number }) =>
       req<{ tasks: number; stored: number; next: string | null }>(
         "/nori/aspire/harnesses/sync", { method: "POST", body, action: "Store past runs' harnesses" }),

@@ -145,6 +145,9 @@ describe("the account's harness library", () => {
     const { parseHarnessFile } = await import("./harnesses");
     const snapshot = { version: 1, interface: "codex-toolbox-v1", model: "gpt-6.2-astra", revision: 6, tools: [] };
     expect(parseHarnessFile(JSON.stringify({ id: "x", label: "BOX r6", snapshot }), "gpt-6.2-astra")).toEqual({ name: "BOX r6", snapshot });
+    const dated = { id: "x", label: "BOX r6", created_at: "2026-12-04T19:12:00.000Z", snapshot };
+    expect(parseHarnessFile(JSON.stringify(dated), "gpt-6.2-astra").created_at).toBe("2026-12-04T19:12:00.000Z");
+    expect(parseHarnessFile(JSON.stringify({ ...dated, created_at: "not a date" }), "gpt-6.2-astra")).not.toHaveProperty("created_at");
     expect(parseHarnessFile(JSON.stringify(snapshot), "gpt-6.2-astra")).toEqual({ name: "", snapshot });
     expect(() => parseHarnessFile(JSON.stringify(snapshot), "gpt-6.2-sol")).toThrow("selected model");
     expect(() => parseHarnessFile("{not json", "gpt-6.2-astra")).toThrow("not harness JSON");
@@ -178,6 +181,27 @@ describe("the account's harness library", () => {
     expect(failed).toContain("Could not load your harnesses: harness library not set up");
   });
 
+  it("offers delete on every harness, live or archived, and asks in the page before deleting", () => {
+    const base = { selected: null, showArchived: false, archivedCount: 0, loaded: true, loadError: null, emptyLabel: "x",
+      onChoose: vi.fn(), onCopy: vi.fn(), onRename: vi.fn(), onArchive: vi.fn(), onToggleArchived: vi.fn(),
+      onAskDelete: vi.fn(), onCancelDelete: vi.fn(), onDelete: vi.fn() };
+    const listed = renderToStaticMarkup(createElement(HarnessList, { ...base, lines: [line()] }));
+    expect(listed).toContain('aria-label="Delete BOX BEST"');
+    expect(listed).not.toContain("alertdialog");
+    const archived = renderToStaticMarkup(createElement(HarnessList, { ...base, showArchived: true, lines: [line({ archived: true })] }));
+    expect(archived).toContain('aria-label="Delete BOX BEST"');
+    const asking = renderToStaticMarkup(createElement(HarnessList, { ...base, confirmingDelete: line().id, lines: [line()] }));
+    expect(asking).toContain('role="alertdialog"');
+    expect(asking).toContain("Delete “BOX BEST” and its 2 versions for good?");
+    expect(asking).toContain(">Delete permanently</button>");
+    expect(asking).toContain(">Cancel</button>");
+    const busy = renderToStaticMarkup(createElement(HarnessList, { ...base, confirmingDelete: line().id, deleting: line().id, lines: [line()] }));
+    expect(busy).toContain("Deleting…");
+    expect(busy).not.toContain(">Delete permanently</button>");
+    const noDelete = renderToStaticMarkup(createElement(HarnessList, { ...base, onAskDelete: undefined, lines: [line()] }));
+    expect(noDelete).not.toContain("Delete BOX BEST");
+  });
+
   it("moves past runs first, then this browser's harnesses, and remembers only a fully successful move", async () => {
     const { ApiError } = await import("@/lib/apiClient");
     const { browserHarnesses, browserHarnessesMoved, moveToAccount } = await import("./harnesses");
@@ -203,8 +227,9 @@ describe("the account's harness library", () => {
           calls.push(`sync ${after ?? "start"}`);
           return after ? { tasks: 1, stored: 0, next: null } : { tasks: 20, stored: 7, next: "2026-12-02" };
         }),
-        importHarness: vi.fn(async ({ name }: { name?: string }) => {
+        importHarness: vi.fn(async ({ name, created_at }: { name?: string; created_at?: string }) => {
           calls.push(`import ${name}`);
+          expect(created_at).toMatch(/^2026-12-0[34]T00:00:00\.000Z$/);        // each copy keeps when it was made
           if (name === "run b" && fail) throw new Error("network");
           return { created: name === "run a" };
         }),

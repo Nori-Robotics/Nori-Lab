@@ -88,8 +88,8 @@ export function resultsLabel(r: HarnessResults): string {
   return graded ? `${r.success}/${graded} verified` : `${r.runs} run${r.runs === 1 ? "" : "s"}`;
 }
 
-/** An imported file: the exported shape ({label, snapshot}) or a bare snapshot. */
-export function parseHarnessFile(text: string, model: string): { name: string; snapshot: HarnessSnapshot } {
+/** An imported file: the exported shape ({label, created_at, snapshot}) or a bare snapshot. */
+export function parseHarnessFile(text: string, model: string): { name: string; created_at?: string; snapshot: HarnessSnapshot } {
   let doc: unknown;
   try { doc = JSON.parse(text); } catch { throw new Error("This file is not harness JSON."); }
   const entry = doc as Partial<SavedHarness> & Partial<HarnessSnapshot>;
@@ -98,7 +98,8 @@ export function parseHarnessFile(text: string, model: string): { name: string; s
     throw new Error("This file is not harness JSON.");
   }
   if (snapshot.model !== model) throw new Error("Choose a harness JSON exported for the selected model.");
-  return { name: typeof entry.label === "string" ? entry.label : "", snapshot };
+  const created_at = typeof entry.created_at === "string" && Number.isFinite(Date.parse(entry.created_at)) ? entry.created_at : undefined;
+  return { name: typeof entry.label === "string" ? entry.label : "", ...(created_at ? { created_at } : {}), snapshot };
 }
 
 // ------------------------------------------------------------------------------------------- legacy browser storage
@@ -138,7 +139,7 @@ export function browserHarnessesMoved(owner: string): boolean {
 
 export interface HarnessMover {
   syncHarnesses: (body: { after?: string | null; limit?: number }) => Promise<{ tasks: number; stored: number; next: string | null }>;
-  importHarness: (body: { snapshot: HarnessSnapshot; name?: string }) => Promise<{ created: boolean }>;
+  importHarness: (body: { snapshot: HarnessSnapshot; name?: string; created_at?: string }) => Promise<{ created: boolean }>;
 }
 
 export interface MoveResult { tasks: number; stored: number; imported: number; skipped: number; failed: number }
@@ -159,7 +160,8 @@ export async function moveToAccount(api: HarnessMover, owner: string, progress?:
   for (const [i, entry] of local.entries()) {
     progress?.(`Uploading browser harnesses ${i + 1}/${local.length}…`);
     try {
-      if ((await api.importHarness({ snapshot: entry.snapshot, name: entry.label })).created) result.imported += 1;
+      const body = { snapshot: entry.snapshot, name: entry.label, ...(entry.created_at ? { created_at: entry.created_at } : {}) };
+      if ((await api.importHarness(body)).created) result.imported += 1;
     } catch (e) {
       // 422: the backend refuses this snapshot for good (an old, invalid toolbox); anything else may work next time.
       if (e instanceof ApiError && e.status === 422) result.skipped += 1; else result.failed += 1;

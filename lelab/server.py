@@ -2138,6 +2138,7 @@ class NoriHarnessImportBody(BaseModel):
     name: str = ""
     task: str = ""
     robot_serial: str | None = None
+    created_at: str | None = None
 
 
 class NoriHarnessUpdateBody(BaseModel):
@@ -2179,6 +2180,12 @@ def nori_aspire_harness(harness_id: str, request: Request):
 def nori_aspire_harness_revision(harness_id: str, revision: int, request: Request):
     client = _nori_client(request)
     return _nori_proxy(lambda: client.aspire_harness_revision(harness_id, revision))
+
+
+@app.delete("/nori/aspire/harnesses/{harness_id}")
+def nori_aspire_delete_harness(harness_id: str, request: Request):
+    client = _nori_client(request)
+    return _nori_proxy(lambda: client.aspire_delete_harness(harness_id))
 
 
 @app.patch("/nori/aspire/harnesses/{harness_id}")

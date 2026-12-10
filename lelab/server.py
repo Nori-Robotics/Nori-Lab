@@ -2048,7 +2048,22 @@ def nori_aspire_start(body: NoriAspireStartBody, request: Request):
     """Queue an ASPIRE task on a paired robot; the configured worker runs it."""
     iteration = (body.constraints or {}).get("harness") == "codex-iteration-loop"
     client = _nori_client(request) if iteration else _aspire_task_client(request)
-    return _nori_proxy(lambda: client.aspire_start_task(body.model_dump(exclude_none=True)))
+    payload = body.model_dump(exclude_none=True)
+    constraints = payload.get("constraints") or {}
+    if "saved_harness_ref" in constraints and not iteration and os.environ.get("NORI_LOCAL_AGENT_ROOT"):
+        # The local worker never sees the account's library: hand it the stored snapshot, as Nori-Backend does.
+        ref = constraints["saved_harness_ref"]
+        if (
+            not isinstance(ref, dict)
+            or not isinstance(ref.get("harness_id"), str)
+            or type(ref.get("revision")) is not int
+        ):
+            raise HTTPException(422, "saved_harness_ref needs a harness_id and an integer revision")
+        cloud = _nori_client(request)
+        version = _nori_proxy(lambda: cloud.aspire_harness_revision(ref["harness_id"], ref["revision"]))
+        rest = {k: v for k, v in constraints.items() if k != "saved_harness_ref"}
+        payload["constraints"] = {**rest, "saved_harness": version["snapshot"]}
+    return _nori_proxy(lambda: client.aspire_start_task(payload))
 
 
 @app.get("/nori/aspire/tasks/{task_id}")
@@ -2116,6 +2131,68 @@ def nori_aspire_note_action(
     return _nori_proxy(
         lambda: client.aspire_note_action(robot, topic, title, body.model_dump(exclude_none=True))
     )
+
+
+class NoriHarnessImportBody(BaseModel):
+    snapshot: dict[str, Any]
+    name: str = ""
+    task: str = ""
+    robot_serial: str | None = None
+    created_at: str | None = None
+    keep_deleted: bool | None = None
+
+
+class NoriHarnessUpdateBody(BaseModel):
+    name: str | None = None
+    archived: bool | None = None
+
+
+class NoriHarnessSyncBody(BaseModel):
+    after: str | None = None
+    limit: int = 20
+
+
+@app.get("/nori/aspire/harnesses")
+def nori_aspire_harnesses(request: Request, model: str | None = None, include_archived: bool = False):
+    """The account's harness library (the Agent page's harness picker)."""
+    client = _nori_client(request)
+    return _nori_proxy(lambda: client.aspire_harnesses(model, include_archived))
+
+
+@app.post("/nori/aspire/harnesses")
+def nori_aspire_import_harness(body: NoriHarnessImportBody, request: Request):
+    client = _nori_client(request)
+    return _nori_proxy(lambda: client.aspire_import_harness(body.model_dump(exclude_none=True)))
+
+
+@app.post("/nori/aspire/harnesses/sync")
+def nori_aspire_sync_harnesses(body: NoriHarnessSyncBody, request: Request):
+    client = _nori_client(request)
+    return _nori_proxy(lambda: client.aspire_sync_harnesses(body.model_dump(exclude_none=True)))
+
+
+@app.get("/nori/aspire/harnesses/{harness_id}")
+def nori_aspire_harness(harness_id: str, request: Request):
+    client = _nori_client(request)
+    return _nori_proxy(lambda: client.aspire_harness(harness_id))
+
+
+@app.get("/nori/aspire/harnesses/{harness_id}/revisions/{revision}")
+def nori_aspire_harness_revision(harness_id: str, revision: int, request: Request):
+    client = _nori_client(request)
+    return _nori_proxy(lambda: client.aspire_harness_revision(harness_id, revision))
+
+
+@app.delete("/nori/aspire/harnesses/{harness_id}")
+def nori_aspire_delete_harness(harness_id: str, request: Request):
+    client = _nori_client(request)
+    return _nori_proxy(lambda: client.aspire_delete_harness(harness_id))
+
+
+@app.patch("/nori/aspire/harnesses/{harness_id}")
+def nori_aspire_update_harness(harness_id: str, body: NoriHarnessUpdateBody, request: Request):
+    client = _nori_client(request)
+    return _nori_proxy(lambda: client.aspire_update_harness(harness_id, body.model_dump(exclude_none=True)))
 
 
 @app.get("/nori/library")

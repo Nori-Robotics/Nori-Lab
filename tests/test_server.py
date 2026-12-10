@@ -337,3 +337,80 @@ def test_aspire_proxy_forwards_the_jwt_and_the_bodies(client: TestClient, monkey
             "Right arm inward edge",
             {"action": "edit", "field": "what", "text": "x"},
         ]
+
+
+def test_harness_library_proxy_forwards_each_call(client: TestClient, monkeypatch) -> None:
+    calls: list = []
+    _aspire_client(monkeypatch, calls)
+    h = {"X-Nori-JWT": "jwt-1"}
+    r = client.get("/nori/aspire/harnesses?model=gpt-6.2-astra&include_archived=true", headers=h)
+    assert r.json() == {"name": "aspire_harnesses", "args": ["gpt-6.2-astra", True]}
+    assert client.get("/nori/aspire/harnesses/h1", headers=h).json()["args"] == ["h1"]
+    assert client.get("/nori/aspire/harnesses/h1/revisions/5", headers=h).json()["args"] == ["h1", 5]
+    snapshot = {"version": 1, "model": "gpt-6.2-astra", "revision": 3, "tools": []}
+    r = client.post("/nori/aspire/harnesses", json={"snapshot": snapshot, "name": "BOX"}, headers=h)
+    assert r.json()["args"] == [{"snapshot": snapshot, "name": "BOX", "task": ""}]
+    r = client.patch("/nori/aspire/harnesses/h1", json={"archived": True}, headers=h)
+    assert r.json()["args"] == ["h1", {"archived": True}]
+    r = client.post(
+        "/nori/aspire/harnesses", json={"snapshot": snapshot, "created_at": "2026-12-03T10:00:00Z"}, headers=h
+    )
+    assert r.json()["args"] == [
+        {"snapshot": snapshot, "name": "", "task": "", "created_at": "2026-12-03T10:00:00Z"}
+    ]
+    r = client.delete("/nori/aspire/harnesses/h1", headers=h)
+    assert r.json() == {"name": "aspire_delete_harness", "args": ["h1"]}
+    r = client.post("/nori/aspire/harnesses/sync", json={"after": "2026-12-01T00:00:00+00:00"}, headers=h)
+    assert r.json()["args"] == [{"after": "2026-12-01T00:00:00+00:00", "limit": 20}]
+    assert ("jwt", "jwt-1") in calls
+
+
+def test_a_local_worker_receives_the_stored_snapshot_not_the_reference(
+    client: TestClient, monkeypatch
+) -> None:
+    from lelab import server
+
+    calls: list = []
+    snapshot = {
+        "version": 1,
+        "interface": "codex-toolbox-v1",
+        "model": "gpt-6.2-astra",
+        "revision": 3,
+        "tools": [],
+    }
+
+    class Cloud:
+        def __init__(self, jwt=None):
+            pass
+
+        def aspire_harness_revision(self, harness_id, revision):
+            calls.append(("revision", harness_id, revision))
+            return {"snapshot": snapshot}
+
+    class Local:
+        def aspire_start_task(self, body):
+            calls.append(("start", body))
+            return {"task_id": "t-1", "status": "queued"}
+
+    monkeypatch.setattr(server, "NoriClient", Cloud)
+    monkeypatch.setattr(server.local_agent, "client", lambda cloud: Local())
+    monkeypatch.setenv("NORI_LOCAL_AGENT_ROOT", "/unused")
+    body = {
+        "robot": "mock",
+        "instruction": "x",
+        "constraints": {"harness": "codex", "saved_harness_ref": {"harness_id": "h1", "revision": 3}},
+    }
+    assert client.post("/nori/aspire/tasks", json=body, headers={"X-Nori-JWT": "jwt-1"}).status_code == 202
+    assert calls == [
+        ("revision", "h1", 3),
+        (
+            "start",
+            {
+                "robot": "mock",
+                "instruction": "x",
+                "constraints": {"harness": "codex", "saved_harness": snapshot},
+            },
+        ),
+    ]
+    bad = {**body, "constraints": {"saved_harness_ref": {"harness_id": "h1"}}}
+    assert client.post("/nori/aspire/tasks", json=bad, headers={"X-Nori-JWT": "jwt-1"}).status_code == 422

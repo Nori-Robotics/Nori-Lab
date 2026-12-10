@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HarnessSettings } from "./HarnessSettings";
+import { HarnessList, HarnessSettings } from "./HarnessSettings";
 import { DEFAULT_SETTINGS, iterationSettings, loadGoal, loadSettings, modelSpeeds, parseTableZ, saveGoal, taskFields } from "./settings";
 
 describe("agent settings", () => {
@@ -105,111 +105,178 @@ describe("agent settings", () => {
   });
 });
 
-describe("model-built harnesses", () => {
-  it("copies the full local record and keeps deleted harnesses out of later task polls", async () => {
-    const { copyHarness, deleteHarness, listHarnesses, saveHarness } = await import("./harnesses");
-    const storage = Object.create({
-      getItem(this: Record<string, string>, key: string) { return this[key] ?? null; },
-      setItem(this: Record<string, string>, key: string, value: string) { this[key] = value; },
-    });
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("localStorage", storage);
-    vi.stubGlobal("window", new EventTarget());
-    vi.stubGlobal("navigator", { clipboard: { writeText } });
-    try {
-      const id = "test-run";
-      const snapshot = { version: 1 as const, interface: "codex-toolbox-v1" as const, model: "gpt-6.2-astra",
-        revision: 3, tools: [{ name: "arm", description: "arm.py", source: "def lift():\n    return 1\n" }] };
-      for (const owner of ["alice", "bob"]) saveHarness(owner, id, "Pick", snapshot);
-      await copyHarness("alice", snapshot.model, id);
-      const exported = JSON.parse(writeText.mock.calls[0][0]);
-      expect(exported).toEqual({ id, label: "Pick", snapshot, created_at: expect.any(String) });
-      expect(new Date(exported.created_at).toISOString()).toBe(exported.created_at);
-      deleteHarness("alice", snapshot.model, id);
-      saveHarness("alice", id, "Pick", { ...snapshot, revision: 4 });
-      expect(listHarnesses("alice", snapshot.model, "codex")).toEqual([]);
-      expect(listHarnesses("bob", snapshot.model, "codex")).toHaveLength(1);
-      await expect(copyHarness("alice", snapshot.model, id)).rejects.toThrow("unavailable");
-    } finally { vi.unstubAllGlobals(); }
+describe("the account's harness library", () => {
+  const line = (over: Record<string, unknown> = {}) => ({
+    id: "11111111-2222-3333-4444-555555555555", name: "BOX BEST", model: "gpt-6.2-astra", interface: "codex-toolbox-v1" as const,
+    task: "box to tray", robot_serial: "NORI-A3-1009", archived: false, archived_at: null, created_at: null, updated_at: null,
+    latest_revision: 4, revisions: [3, 4].map((revision) => ({ id: `v${revision}`, revision, tool_names: ["grasp"], bytes: 10,
+      source: "task" as const, source_task_id: null, parent_revision_id: null, created_at: null,
+      results: { runs: 0, success: 0, failure: 0, uncertain: 0 } })), ...over });
+
+  it("starts a task from a stored version by reference, for its own model and kind only", async () => {
+    const { picked } = await import("./harnesses");
+    const settings = { ...DEFAULT_SETTINGS, model: "gpt-6.2-astra", harness: "codex" } as const;
+    const ref = picked(line(), 4);
+    const { constraints } = taskFields(settings, ref);
+    expect(constraints.saved_harness_ref).toEqual({ harness_id: line().id, revision: 4 });
+    expect(constraints).not.toHaveProperty("saved_harness");
+    expect(() => taskFields({ ...settings, harness: "authored" }, ref)).toThrow("Choose a harness for this model.");
+    expect(() => taskFields({ ...settings, model: "gpt-6.2-sol" }, ref)).toThrow("Choose a harness for this model.");
+    const authored = picked(line({ interface: "robot-sdk-v1" }), 3);
+    expect(taskFields({ ...settings, harness: "authored" }, authored).constraints).toMatchObject({
+      harness: "authored", primitives: "authored", saved_harness_ref: { revision: 3 } });
+    expect(taskFields(settings, null).constraints).not.toHaveProperty("saved_harness_ref");
   });
 
-  it("preserves creation time across revisions and imports, and backfills legacy entries only from a known time", async () => {
-    const { archiveTaskHarness, importCodexHarness, listHarnesses, saveHarness } = await import("./harnesses");
-    const storage = Object.create({
-      getItem(this: Record<string, string>, key: string) { return this[key] ?? null; },
-      setItem(this: Record<string, string>, key: string, value: string) { this[key] = value; },
-    });
-    vi.stubGlobal("localStorage", storage);
-    vi.stubGlobal("window", new EventTarget());
-    try {
-      const owner = "alice", model = "gpt-6.2-astra";
-      const snapshot = { version: 1, model, revision: 3, interface: "codex-toolbox-v1", tools: [] } as const;
-      const entry = { id: "older", label: "Pick", snapshot: { ...snapshot, tools: [] } };
-      const lookup = (id: string) => listHarnesses(owner, model, "codex").find((h) => h.id === id);
-      storage[`nori:agent-harness:${owner}:${model}:older`] = JSON.stringify(entry);
-      expect(lookup("older")?.created_at).toBeUndefined();
-      const legacyImport = importCodexHarness(owner, model, JSON.stringify(entry));
-      expect(lookup(legacyImport)?.created_at).toBeUndefined();
-      const created = 1733241600;
-      const iso = new Date(created * 1000).toISOString();
-      archiveTaskHarness(owner, { task_id: "older", robot: "robot", status: "running", created, instruction: "Pick",
-        authored_harness: { ...entry.snapshot, revision: 1 } });
-      expect(lookup("older")).toEqual({ ...entry, created_at: iso });
-      saveHarness(owner, "older", entry.label, { ...entry.snapshot, revision: 4 });
-      expect(lookup("older")).toMatchObject({ created_at: iso, snapshot: { revision: 4 } });
-      const imported = importCodexHarness(owner, model, JSON.stringify(lookup("older")));
-      expect(lookup(imported)?.created_at).toBe(iso);
-    } finally { vi.unstubAllGlobals(); }
-  });
-
-  it("loads a specific local run only for its account and model", async () => {
-    const { saveHarness, listHarnesses } = await import("./harnesses");
-    const storage = Object.create({
-      getItem(this: Record<string, string>, key: string) { return this[key] ?? null; },
-      setItem(this: Record<string, string>, key: string, value: string) { this[key] = value; },
-    });
-    vi.stubGlobal("localStorage", storage);
-    vi.stubGlobal("window", new EventTarget());
-    try {
-      const settings = { ...DEFAULT_SETTINGS, model: "gpt-6.2-astra", effort: "xhigh", harness: "authored" } as const;
-      const tool = { name: "offset", description: "Apply offset", source: "return args['x'] + 1" };
-      const snapshot = { version: 1, model: settings.model, revision: 2, tools: [tool] } as const;
-      const saved = { ...snapshot, tools: [...snapshot.tools] };
-      saveHarness("alice", "first", "Pick", saved);
-      saveHarness("alice", "second", "Place", { ...saved, interface: "robot-sdk-v1" });
-      saveHarness("alice", "first", "Pick", { ...saved, revision: 1 });
-      const codex = { ...saved, interface: "codex-toolbox-v1" } as const;
-      saveHarness("alice", "third", "Codex run", codex);
-      expect(listHarnesses("alice", settings.model, "codex").map(h => h.id)).toEqual(["third"]);
-      expect(taskFields({ ...settings, harness: "codex" }, codex).constraints.saved_harness).toEqual(codex);
-      expect(() => taskFields(settings, codex)).toThrow();
-      const all = listHarnesses("alice", settings.model);
-      expect(all.map((h) => h.id)).toEqual(["first", "second"]);
-      expect(taskFields(settings, all[1].snapshot).constraints.saved_harness).toMatchObject({ interface: "robot-sdk-v1" });
-      expect(listHarnesses("bob", settings.model)).toEqual([]);
-      expect(listHarnesses("alice", DEFAULT_SETTINGS.model)).toEqual([]);
-      expect(taskFields(settings, all[0].snapshot).constraints).toMatchObject({
-        model: settings.model, reasoning_effort: "xhigh", harness: "authored", saved_harness: saved,
-      });
-      expect(taskFields(settings).constraints).toMatchObject({ harness: "authored", primitives: "authored" });
-      expect(taskFields(settings, all[0].snapshot).constraints.primitives).toBe("authored");
-      expect(taskFields(settings).constraints).not.toHaveProperty("saved_harness");
-      expect(() => taskFields(DEFAULT_SETTINGS, saved)).toThrow();
-    } finally { vi.unstubAllGlobals(); }
-  });
-
-  it("names each saved harness by revision so versions archived under one goal are distinguishable", async () => {
-    const { harnessTitle } = await import("./harnesses");
-    const snapshot = { version: 1 as const, interface: "codex-toolbox-v1" as const, model: "gpt-6.2-astra", tools: [] };
+  it("offers only this model's lines of the chosen kind and labels versions by revision and results", async () => {
+    const { harnessTitle, pickerLines, resultsLabel } = await import("./harnesses");
+    const lines = [line(), line({ id: "sol", model: "gpt-6.2-sol" }), line({ id: "sdk", interface: "robot-sdk-v1" }),
+      line({ id: "empty", revisions: [] })];
+    expect(pickerLines(lines, "gpt-6.2-astra", "codex").map((l) => l.id)).toEqual([line().id]);
+    expect(pickerLines(lines, "gpt-6.2-astra", "authored").map((l) => l.id)).toEqual(["sdk"]);
     const goal = "Using your left arm, pick up the white box and put it in the white tray.";
-    expect(harnessTitle({ id: "task-a", label: goal, snapshot: { ...snapshot, revision: 3 } })).toBe(`r3 · ${goal}`);
-    expect(harnessTitle({ id: "task-b", label: goal, snapshot: { ...snapshot, revision: 7 } })).toBe(`r7 · ${goal}`);
+    expect(harnessTitle({ name: goal }, 7)).toBe(`r7 · ${goal}`);
+    expect(resultsLabel({ runs: 0, success: 0, failure: 0, uncertain: 0 })).toBe("");
+    expect(resultsLabel({ runs: 2, success: 0, failure: 0, uncertain: 0 })).toBe("2 runs");
+    expect(resultsLabel({ runs: 6, success: 4, failure: 1, uncertain: 1 })).toBe("4/6 verified");
+  });
+
+  it("sorts by robot serial, then newest change, with unassigned harnesses last", async () => {
+    const { pickerLines } = await import("./harnesses");
+    const lines = [
+      line({ id: "unassigned", robot_serial: null, updated_at: "2026-12-09T12:00:00Z" }),
+      line({ id: "undated" }),
+      line({ id: "older", created_at: "2026-12-05T12:00:00Z" }),
+      line({ id: "other-robot", robot_serial: "NORI-A3-1005" }),
+      line({ id: "newer", created_at: "2026-12-01T12:00:00Z", updated_at: "2026-12-08T12:00:00Z" }),
+    ];
+    expect(pickerLines(lines, "gpt-6.2-astra", "codex").map((l) => l.id))
+      .toEqual(["other-robot", "newer", "older", "undated", "unassigned"]);
+  });
+
+  it("orders a robot's harnesses by their newest version, not by when the line was last touched", async () => {
+    const { pickerLines } = await import("./harnesses");
+    const made = (...dates: string[]) => dates.map((created_at, i) => ({ ...line().revisions[0], id: `v${i}`, revision: i + 1, created_at }));
+    const touched = "2026-12-09T17:20:00Z";               // a rename, archive or the date fix moved every updated_at here
+    const lines = [
+      line({ id: "dec3", updated_at: touched, revisions: made("2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z") }),
+      line({ id: "dec5", updated_at: "2026-12-05T11:00:00Z", revisions: made("2026-12-05T10:00:00Z") }),
+      line({ id: "dec4", updated_at: touched, revisions: made("2026-12-04T10:00:00Z") }),
+    ];
+    expect(pickerLines(lines, "gpt-6.2-astra", "codex").map((l) => l.id)).toEqual(["dec5", "dec4", "dec3"]);
+  });
+
+  it("imports an exported file or a bare snapshot for the selected model only", async () => {
+    const { parseHarnessFile } = await import("./harnesses");
+    const snapshot = { version: 1, interface: "codex-toolbox-v1", model: "gpt-6.2-astra", revision: 6, tools: [] };
+    expect(parseHarnessFile(JSON.stringify({ id: "x", label: "BOX r6", snapshot }), "gpt-6.2-astra")).toEqual({ name: "BOX r6", snapshot });
+    const dated = { id: "x", label: "BOX r6", created_at: "2026-12-04T19:12:00.000Z", snapshot };
+    expect(parseHarnessFile(JSON.stringify(dated), "gpt-6.2-astra").created_at).toBe("2026-12-04T19:12:00.000Z");
+    expect(parseHarnessFile(JSON.stringify({ ...dated, created_at: "not a date" }), "gpt-6.2-astra")).not.toHaveProperty("created_at");
+    expect(parseHarnessFile(JSON.stringify(snapshot), "gpt-6.2-astra")).toEqual({ name: "", snapshot });
+    expect(() => parseHarnessFile(JSON.stringify(snapshot), "gpt-6.2-sol")).toThrow("selected model");
+    expect(() => parseHarnessFile("{not json", "gpt-6.2-astra")).toThrow("not harness JSON");
+    expect(() => parseHarnessFile(JSON.stringify({ ...snapshot, revision: "6" }), "gpt-6.2-astra")).toThrow("not harness JSON");
+  });
+
+  it("lists each harness's versions newest first with results, and lets archived ones be restored but not started", () => {
+    const results = { runs: 6, success: 4, failure: 1, uncertain: 1 };
+    const live = line({ revisions: line().revisions.map((v) => v.revision === 4 ? { ...v, results, tool_names: ["grasp", "place"] } : v) });
+    const props = { selected: { harness_id: live.id, revision: 3, model: live.model, interface: live.interface, name: live.name },
+      showArchived: false, archivedCount: 2, loaded: true, loadError: null, emptyLabel: "Start with an empty toolbox",
+      onChoose: vi.fn(), onCopy: vi.fn(), onRename: vi.fn(), onArchive: vi.fn(), onToggleArchived: vi.fn() };
+    const html = renderToStaticMarkup(createElement(HarnessList, { ...props, lines: [live] }));
+    expect(html.indexOf(">r4<")).toBeLessThan(html.indexOf(">r3<"));
+    expect(html).toContain("2 tools · from a run");
+    expect(html).toContain("4/6 verified");
+    expect(html).toContain("grasp, place");
+    expect(html).toMatch(/aria-pressed="true"[^>]*><span class="font-medium">r3</);
+    expect(html).toContain("Archive BOX BEST");
+    expect(html).toContain("Archived (2)");
+    const archived = renderToStaticMarkup(createElement(HarnessList, { ...props, showArchived: true, lines: [{ ...live, archived: true }] }));
+    expect(archived).toContain("Restore BOX BEST");
+    expect(archived).not.toContain("Rename BOX BEST");
+    expect(archived).not.toContain("Start with an empty toolbox");
+    expect((archived.match(/disabled=""/g) ?? []).length).toBe(2);              // both versions can't be started
+    expect(archived).toContain("Back to harnesses");
+    const empty = renderToStaticMarkup(createElement(HarnessList, { ...props, lines: [], archivedCount: 0 }));
+    expect(empty).toContain("No saved harnesses for this model yet");
+    expect(empty).not.toContain("Archived (");
+    const failed = renderToStaticMarkup(createElement(HarnessList, { ...props, lines: [], loadError: "harness library not set up: apply migration 063" }));
+    expect(failed).toContain("Could not load your harnesses: harness library not set up");
+  });
+
+  it("offers delete on every harness, live or archived, and asks in the page before deleting", () => {
+    const base = { selected: null, showArchived: false, archivedCount: 0, loaded: true, loadError: null, emptyLabel: "x",
+      onChoose: vi.fn(), onCopy: vi.fn(), onRename: vi.fn(), onArchive: vi.fn(), onToggleArchived: vi.fn(),
+      onAskDelete: vi.fn(), onCancelDelete: vi.fn(), onDelete: vi.fn() };
+    const listed = renderToStaticMarkup(createElement(HarnessList, { ...base, lines: [line()] }));
+    expect(listed).toContain('aria-label="Delete BOX BEST"');
+    expect(listed).not.toContain("alertdialog");
+    const archived = renderToStaticMarkup(createElement(HarnessList, { ...base, showArchived: true, lines: [line({ archived: true })] }));
+    expect(archived).toContain('aria-label="Delete BOX BEST"');
+    const asking = renderToStaticMarkup(createElement(HarnessList, { ...base, confirmingDelete: line().id, lines: [line()] }));
+    expect(asking).toContain('role="alertdialog"');
+    expect(asking).toContain("Delete “BOX BEST” and its 2 versions for good?");
+    expect(asking).toContain(">Delete permanently</button>");
+    expect(asking).toContain(">Cancel</button>");
+    const busy = renderToStaticMarkup(createElement(HarnessList, { ...base, confirmingDelete: line().id, deleting: line().id, lines: [line()] }));
+    expect(busy).toContain("Deleting…");
+    expect(busy).not.toContain(">Delete permanently</button>");
+    const noDelete = renderToStaticMarkup(createElement(HarnessList, { ...base, onAskDelete: undefined, lines: [line()] }));
+    expect(noDelete).not.toContain("Delete BOX BEST");
+  });
+
+  it("moves past runs first, then this browser's harnesses, and remembers only a fully successful move", async () => {
+    const { ApiError } = await import("@/lib/apiClient");
+    const { browserHarnesses, browserHarnessesMoved, moveToAccount } = await import("./harnesses");
+    const storage: Record<string, string> = {};
+    vi.stubGlobal("localStorage", Object.assign(Object.create({
+      getItem(this: Record<string, string>, key: string) { return this[key] ?? null; },
+      setItem(this: Record<string, string>, key: string, value: string) { this[key] = value; },
+    }), storage));
+    try {
+      const tool = { name: "grasp", description: "d", source: "def run():\n    pass\n" };
+      const entry = (id: string, revision: number, tools = [tool]) => JSON.stringify({ id, label: `run ${id}`,
+        created_at: `2026-12-0${revision}T00:00:00.000Z`, snapshot: { version: 1, interface: "codex-toolbox-v1", model: "gpt-6.2-astra", revision, tools } });
+      localStorage.setItem("nori:agent-harness:alice:gpt-6.2-astra:a", entry("a", 3));
+      localStorage.setItem("nori:agent-harness:alice:gpt-6.2-sol:b", entry("b", 4));
+      localStorage.setItem("nori:agent-harness:alice:gpt-6.2-astra:empty", entry("empty", 1, []));   // r0-style: nothing to move
+      localStorage.setItem("nori:agent-harness:alice:gpt-6.2-astra:gone", "null");                   // deleted in an older build
+      localStorage.setItem("nori:agent-harness:bob:gpt-6.2-astra:c", entry("c", 5));
+      expect(browserHarnesses("alice").map((h) => h.id)).toEqual(["a", "b"]);
+      const calls: string[] = [];
+      let fail = true;
+      const api = {
+        syncHarnesses: vi.fn(async ({ after }: { after?: string | null }) => {
+          calls.push(`sync ${after ?? "start"}`);
+          return after ? { tasks: 1, stored: 0, next: null } : { tasks: 20, stored: 7, next: "2026-12-02" };
+        }),
+        importHarness: vi.fn(async ({ name, created_at, keep_deleted }: { name?: string; created_at?: string; keep_deleted?: boolean }) => {
+          calls.push(`import ${name}`);
+          expect(keep_deleted).toBe(true);                                     // never revives a deleted harness
+          expect(created_at).toMatch(/^2026-12-0[34]T00:00:00\.000Z$/);        // each copy keeps when it was made
+          if (name === "run b" && fail) throw new Error("network");
+          return { created: name === "run a" };
+        }),
+      };
+      expect(await moveToAccount(api, "alice")).toEqual({ tasks: 21, stored: 7, imported: 1, skipped: 0, failed: 1 });
+      expect(calls).toEqual(["sync start", "sync 2026-12-02", "import run a", "import run b"]);
+      expect(browserHarnessesMoved("alice")).toBe(false);
+      fail = false;
+      api.importHarness.mockImplementationOnce(async () => { throw new ApiError("invalid", 422, null); });
+      api.importHarness.mockImplementationOnce(async () => { throw new ApiError("deleted by its owner", 410, null); });
+      expect(await moveToAccount(api, "alice")).toMatchObject({ imported: 0, skipped: 2, failed: 0 });
+      expect(browserHarnessesMoved("alice")).toBe(true);
+      expect(browserHarnessesMoved("bob")).toBe(false);
+      expect(localStorage.getItem("nori:agent-harness:alice:gpt-6.2-astra:a")).not.toBeNull();     // browser copies stay
+    } finally { vi.unstubAllGlobals(); }
   });
 });
 
 it("keeps the Codex runtime separate from its billable model and preserves the task budget", () => {
   const settings = { ...DEFAULT_SETTINGS, model: "gpt-6.2-astra", harness: "codex", llmCalls: 17 } as const;
-  const html = renderToStaticMarkup(createElement(HarnessSettings, { settings, selected: "", tune: vi.fn(), onSelect: vi.fn() }));
+  const html = renderToStaticMarkup(createElement(HarnessSettings, { settings, selected: null, tune: vi.fn(), onSelect: vi.fn() }));
   expect(html).toMatch(/<option value="codex\/gpt-6.2-astra" selected="">GPT-6.2 Astra \(Codex\)<\/option>/);
   expect(html).toContain("GPT-6.2 Sol (Codex)");
   expect(taskFields(settings)).toMatchObject({
@@ -220,7 +287,7 @@ it("keeps the Codex runtime separate from its billable model and preserves the t
 
 it("uses the hosted harness on resume and only offers a starting toolbox for a fresh iteration", () => {
   const settings = { ...DEFAULT_SETTINGS, ...iterationSettings(DEFAULT_SETTINGS) };
-  const props = { settings, owner: "user", selected: "older-local-pick", tune: vi.fn(), onSelect: vi.fn() };
+  const props = { settings, owner: "user", selected: null, tune: vi.fn(), onSelect: vi.fn() };
   const fresh = renderToStaticMarkup(createElement(HarnessSettings, props));
   expect(fresh).toContain("starting harness (optional)");
   expect(fresh).toContain("Start with an empty toolbox");
@@ -231,7 +298,9 @@ it("uses the hosted harness on resume and only offers a starting toolbox for a f
   expect(resumed).not.toContain("Import harness JSON");
   expect(resumed).toContain("reasoning effort");
   const id = "a12a20d4-8608-4ee6-94ac-df295615782b/1";
-  const { constraints } = taskFields(settings, { version: 1, revision: 1, model: "different-model", tools: [] }, id);
+  const stored = { harness_id: "h", revision: 1, model: "different-model", interface: "codex-toolbox-v1" as const, name: "x" };
+  const { constraints } = taskFields(settings, stored, id);
   expect(constraints.harness_iteration).toMatchObject({ resume_from: id });
   expect(constraints).not.toHaveProperty("saved_harness");
+  expect(constraints).not.toHaveProperty("saved_harness_ref");
 });

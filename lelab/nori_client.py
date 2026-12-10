@@ -597,6 +597,49 @@ class NoriClient:
         """The Agent page's heartbeat: a presence-supervised task is cancelled when it stops."""
         return self._request("POST", f"{self.aspire_tasks}/{task_id}/presence")
 
+    # -- the account's harness library (Nori-Backend routes/aspire_harnesses.py, migration 063) ---------
+
+    def aspire_harnesses(self, model: str | None = None, include_archived: bool = False) -> dict[str, Any]:
+        """The account's harnesses with version metadata and run counts (no code)."""
+        params: dict[str, Any] = {"include_archived": "true" if include_archived else "false"}
+        if model:
+            params["model"] = model
+        return self._request("GET", f"{API}/aspire/harnesses", params=params)
+
+    def aspire_harness(self, harness_id: str) -> dict[str, Any]:
+        """One harness, its versions and the runs started from them."""
+        from urllib.parse import quote
+
+        return self._request("GET", f"{API}/aspire/harnesses/{quote(harness_id, safe='')}")
+
+    def aspire_harness_revision(self, harness_id: str, revision: int) -> dict[str, Any]:
+        """One version's full snapshot."""
+        from urllib.parse import quote
+
+        return self._request(
+            "GET", f"{API}/aspire/harnesses/{quote(harness_id, safe='')}/revisions/{int(revision)}"
+        )
+
+    def aspire_import_harness(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Store a snapshot; identical content returns the stored version."""
+        return self._request("POST", f"{API}/aspire/harnesses", json=body)
+
+    def aspire_update_harness(self, harness_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Rename, archive or restore a harness."""
+        from urllib.parse import quote
+
+        return self._request("PATCH", f"{API}/aspire/harnesses/{quote(harness_id, safe='')}", json=body)
+
+    def aspire_delete_harness(self, harness_id: str) -> dict[str, Any]:
+        """Delete a harness and all its versions for good; past runs will not store it again."""
+        from urllib.parse import quote
+
+        return self._request("DELETE", f"{API}/aspire/harnesses/{quote(harness_id, safe='')}")
+
+    def aspire_sync_harnesses(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Store the toolboxes of the account's past tasks, a page at a time."""
+        return self._request("POST", f"{API}/aspire/harnesses/sync", json=body)
+
     def get_library(self) -> dict[str, Any]:
         """GET /library — the My Stuff aggregate: promoted datasets joined to
         the policies trained from each, plus source-unknown policies."""

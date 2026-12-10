@@ -1,6 +1,6 @@
 // The Agent page's per-task settings. The worker validates every value again and refuses anything out of range
 // (synthesis/aspire_service/executor.py task_settings), so these bounds are a convenience, not the safety limit.
-import type { HarnessSnapshot } from "./harnesses";
+import { harnessKind, type PickedHarness } from "./harnesses";
 import type { StartBody } from "./api";
 
 export const SPEED = { min: 0.1, max: 0.8 };
@@ -55,6 +55,7 @@ export interface AgentSettings {
   stopOnClose: boolean;
   homeFirst: boolean;
   allowBase: boolean;
+  allowNamedNavigation: boolean;   // drive to saved map waypoints (go_to); needs allowBase
   recordEpisode: boolean;
   useFacts: boolean;
   useLearnedEntries: boolean;
@@ -70,7 +71,7 @@ export interface AgentSettings {
 export const DEFAULT_SETTINGS: AgentSettings = {
   model: MODELS[0].id, effort: "medium", modelSpeed: "standard", harness: "nori",
   speed: 0.3, llmCalls: 80, seconds: 900, tableZ: "", depthModel: DEPTH_MODELS[0].id, worldMap: false, showThinking: true,
-  stopOnClose: true, homeFirst: true, allowBase: false, recordEpisode: true, useFacts: true, useLearnedEntries: true, learn: true, primitives: "position", continueS: 0, iterateHarness: false, iterationAttempts: 6, resetTask: "",
+  stopOnClose: true, homeFirst: true, allowBase: false, allowNamedNavigation: false, recordEpisode: true, useFacts: true, useLearnedEntries: true, learn: true, primitives: "position", continueS: 0, iterateHarness: false, iterationAttempts: 6, resetTask: "",
 };
 
 const KEY = "nori_agent_settings";
@@ -109,9 +110,10 @@ export function iterationSettings(s: AgentSettings): Partial<AgentSettings> {
 }
 
 /** The request fields these settings add to a task. */
-export function taskFields(s: AgentSettings, localHarness?: HarnessSnapshot, resumeFrom = ""): Pick<StartBody, "budget"> & { constraints: Record<string, unknown> } {
-  const saved = resumeFrom ? undefined : localHarness;
-  if (saved && (saved.model !== s.model || s.harness !== (saved.interface === "codex-toolbox-v1" ? "codex" : "authored"))) throw new Error("Choose a harness for this model.");
+export function taskFields(s: AgentSettings, harness?: PickedHarness | null, resumeFrom = ""): Pick<StartBody, "budget"> & { constraints: Record<string, unknown> } {
+  // A resumed iteration runs the hosted run's approved harness; a fresh task may start from a stored version.
+  const saved = resumeFrom ? undefined : harness ?? undefined;
+  if (saved && (saved.model !== s.model || s.harness !== harnessKind(saved.interface))) throw new Error("Choose a harness for this model.");
   if (s.iterateHarness && (s.harness !== "codex" || !Number.isSafeInteger(s.iterationAttempts) || s.iterationAttempts < 1)) {
     throw new Error("Choose a Codex model and a positive whole number of attempts.");
   }
@@ -125,13 +127,13 @@ export function taskFields(s: AgentSettings, localHarness?: HarnessSnapshot, res
   return {
     budget: { seconds: clamp(s.seconds, SECONDS), llm_calls: clamp(s.llmCalls, LLM_CALLS) },
     constraints: {
-      operator_presence: s.stopOnClose, home: s.homeFirst, allow_base: s.allowBase, record_episode: s.recordEpisode, learn: !s.iterateHarness && s.learn,
+      operator_presence: s.stopOnClose, home: s.homeFirst, allow_base: s.allowBase, allow_named_navigation: s.allowBase && s.allowNamedNavigation, record_episode: s.recordEpisode, learn: !s.iterateHarness && s.learn,
       use_facts: s.useFacts, use_learned_entries: !s.iterateHarness && s.useLearnedEntries,
       speed_factor: clamp(s.speed, SPEED), ...depth, show_thinking: s.showThinking,
       model: s.model, reasoning_effort: s.effort, model_speed: s.modelSpeed, harness: s.iterateHarness ? "codex-iteration-loop" : s.harness,
       // Older workers validate primitives before opening the robot but ignore the harness field.
       primitives: s.iterateHarness ? "codex-iteration-loop" : s.harness === "nori" ? s.primitives : s.harness,
-      ...(saved ? { saved_harness: saved } : {}),
+      ...(saved ? { saved_harness_ref: { harness_id: saved.harness_id, revision: saved.revision } } : {}),
       ...(typeof table === "number" ? { table_z: table } : {}),
       ...(s.iterateHarness ? { harness_iteration: { attempts: s.iterationAttempts, ...(resumeFrom ? { resume_from: resumeFrom } : { reset_task: s.resetTask.trim() }) } } : s.continueS > 0 ? { continue_s: clamp(Math.round(s.continueS), CONTINUE_S) } : {}),
     },

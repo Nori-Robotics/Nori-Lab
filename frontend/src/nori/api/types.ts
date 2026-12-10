@@ -890,6 +890,12 @@ export interface components {
             compute: components["schemas"]["ComputeSummary"];
             agent_tokens: components["schemas"]["AgentTokensSummary"];
             limits: components["schemas"]["TierLimitsSummary"] | null;
+            /**
+             * Unmetered
+             * @description True = the gates do not refuse this customer; the allowed_* fields are not a ceiling.
+             * @default false
+             */
+            unmetered?: boolean;
         };
         /** ComputeSummary */
         ComputeSummary: {
@@ -1384,7 +1390,8 @@ export interface components {
             /** Max Concurrent Jobs */
             max_concurrent_jobs: number;
             /** Max Robots */
-            max_robots: number;
+            /** null = no robot cap (now every tier). */
+    max_robots: number | null;
         };
         /** TrainingJob */
         TrainingJob: {

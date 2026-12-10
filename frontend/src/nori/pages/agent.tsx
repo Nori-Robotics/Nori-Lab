@@ -35,7 +35,7 @@ import { CONTINUE_S, DEPTH_MODELS, LLM_CALLS, SECONDS, iterationSettings, loadGo
 import { TuneSlider } from "@/nori/remote/TuneSlider";
 import { useAgentTask } from "@/nori/aspire/AgentTaskContext";
 import { HarnessSettings } from "@/nori/aspire/HarnessSettings";
-import { listHarnesses, rememberHarnessTask } from "@/nori/aspire/harnesses";
+import type { PickedHarness } from "@/nori/aspire/harnesses";
 import { HARNESS_CHANGELOG, iterationReviewDetails } from "@/nori/aspire/iterationReviews";
 import { RobotMemory } from "@/nori/aspire/RobotMemory";
 
@@ -312,8 +312,8 @@ const Agent = () => {
   const tune = (patch: Partial<AgentSettings>) => setSettings((s) => { const n = { ...s, ...patch }; saveSettings(n); return n; });
   const badTable = parseTableZ(settings.tableZ) === "invalid";
   const { taskId, track, harnessError } = useAgentTask();
-  const [selectedHarness, setSelectedHarness] = useState("");
-  useEffect(() => setSelectedHarness(""), [customer?.id]);
+  const [selectedHarness, setSelectedHarness] = useState<PickedHarness | null>(null);
+  useEffect(() => setSelectedHarness(null), [customer?.id]);
   const [record, setRecord] = useState<TaskRecord | null>(null);
   const [events, setEvents] = useState<TaskEvent[]>([]);
   const [answer, setAnswer] = useState("");
@@ -435,10 +435,8 @@ const Agent = () => {
     }
     note(`start requested on ${robot}`);
     try {
-      const saved = !resumeFrom && selectedHarness && customer && settings.harness !== "nori"
-        ? listHarnesses(customer.id, settings.model, settings.harness).find((h) => h.id === selectedHarness) : undefined;
-      if (!resumeFrom && selectedHarness && !saved) throw new Error("This local harness is unavailable. Choose another harness.");
-      const fields = taskFields(settings, saved?.snapshot, resumeFrom);
+      // The backend checks the version is this account's and hands the worker its snapshot.
+      const fields = taskFields(settings, settings.harness !== "nori" ? selectedHarness : null, resumeFrom);
       await yieldRobot();
       const r = await api.start({
         robot, instruction: resumeFrom ? "" : goal.trim(), budget: fields.budget,
@@ -447,10 +445,6 @@ const Agent = () => {
       });
       attach(r.task_id, fields.constraints.operator_presence === true);
       setResumeId("");
-      if (settings.harness !== "nori" && customer) {
-        try { rememberHarnessTask(customer.id, r.task_id); }
-        catch { setError("Local storage is unavailable. Keep this tab open to save the harness when storage is available."); }
-      }
     } catch (e) {
       note(`start failed: ${friendlyErrorMessage(e)}`);
       if (e instanceof RobotBusyError) {
@@ -580,7 +574,7 @@ const Agent = () => {
                       </label>
                     </>}
                   </div>
-                  <HarnessSettings settings={settings} tune={tune} owner={customer?.id}
+                  <HarnessSettings settings={settings} tune={tune} owner={customer?.id} api={api}
                     selected={selectedHarness} onSelect={setSelectedHarness}
                     hostedHarness={!!resumeFrom || (active && record?.constraints?.harness === "codex-iteration-loop")} />
                   <TuneSlider label="robot speed" value={settings.speed} min={SPEED.min} max={SPEED.max}
@@ -625,6 +619,10 @@ const Agent = () => {
                     <label className="flex items-center gap-1.5" title="Let the agent drive the base. Off keeps the robot where it stands, and the agent works within reach. Keep the area around the robot clear.">
                       <input type="checkbox" checked={settings.allowBase} onChange={(e) => tune({ allowBase: e.target.checked })} />
                       allow base movement
+                    </label>
+                    <label className="flex items-center gap-1.5" title="Let the agent drive to saved map waypoints (go_to). Needs base movement on, and waypoints already saved on the robot's map.">
+                      <input type="checkbox" disabled={!settings.allowBase} checked={settings.allowBase && settings.allowNamedNavigation} onChange={(e) => tune({ allowNamedNavigation: e.target.checked })} />
+                      allow navigation
                     </label>
                     <label className="flex items-center gap-1.5" title="Record this run as a dataset episode, labelled with the agent's verdict. A cancelled run is discarded. The transcript shows what happened to the recording.">
                       <input type="checkbox" checked={settings.recordEpisode} onChange={(e) => tune({ recordEpisode: e.target.checked })} />

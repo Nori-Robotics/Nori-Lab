@@ -691,7 +691,7 @@ const Agent = () => {
                 {typeof usage.llm_calls === "number" && <span>· {usage.llm_calls} turns</span>}
                 {typeof usage.output_tokens === "number" && usage.output_tokens > 0 && <span>· ~{fmtTokens(usage.output_tokens)} tok out</span>}
                 {record?.budget?.seconds && <span>· budget {record.budget.seconds}s / {record.budget.llm_calls} turns</span>}
-                {taskId && <span className="truncate">· task {taskId.slice(0, 8)}</span>}
+                {taskId && <span className="min-w-0 break-all">· task ID <span className="select-all">{taskId}</span></span>}
               </div>
             </div>
 

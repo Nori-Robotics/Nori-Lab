@@ -157,9 +157,14 @@ export const SoundsPanel = ({ sounds, onChanged, loading }: SoundsPanelProps) =>
           multiple
           className="hidden"
           onChange={(e) => {
-            const files = e.target.files;
+            // Snapshot to an array BEFORE resetting the input. e.target.files is a
+            // LIVE FileList bound to the input, so clearing e.target.value (which we
+            // do so re-picking the same file still fires onChange) empties it — the
+            // old code then read length 0 and never uploaded. Drag-and-drop was
+            // unaffected because dataTransfer.files isn't tied to the input.
+            const files = e.target.files ? Array.from(e.target.files) : [];
             e.target.value = "";
-            if (files?.length) void upload(files);
+            if (files.length) void upload(files);
           }}
         />
       </div>

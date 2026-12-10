@@ -12,7 +12,7 @@ import { NavigationMapView } from "@/nori/remote/NavigationMapView";
 
 export default function NoriMap() {
   const {
-    teleop, running, connecting, connState, connect, navigation, mapPose, tel,
+    teleop, running, connecting, connState, connect, disconnect, navigation, mapPose, tel,
   } = useTeleopSession();
   const blockedReason = useConnectGate();
   const connected = running && connState === "connected";
@@ -32,11 +32,13 @@ export default function NoriMap() {
           <span className="text-sm">
             {connecting || running ? "Connecting to the robot…" : "Connect to the robot to see its map."}
           </span>
-          {!running && (
+          {!running ? (
             <Button size="sm" variant="secondary" onClick={connect}
               disabled={connecting || !!blockedReason} title={blockedReason ?? undefined}>
               Connect
             </Button>
+          ) : (
+            <Button size="sm" variant="destructive" onClick={disconnect}>Disconnect</Button>
           )}
           {blockedReason && !running && (
             <Link to="/nori/pairing" className="text-xs text-nori-h857b6b underline">
@@ -46,6 +48,9 @@ export default function NoriMap() {
         </div>
       ) : (
         <>
+          <div className="mt-4 flex justify-end">
+            <Button size="sm" variant="destructive" onClick={disconnect}>Disconnect</Button>
+          </div>
           {latched && (
             <p role="status"
               className="mt-4 rounded-md border border-nori-hb06a1c/60 bg-nori-hfffdf7 px-3 py-2 text-sm">

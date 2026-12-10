@@ -631,7 +631,9 @@ export function NavigationMapView({
     const far = tripActive && navigation.distanceRemainingM !== undefined
       && navigation.state === "navigating"
       ? `, ${formatDistance(navigation.distanceRemainingM)} to go` : "";
-    return `${words}${where}${far}`;
+    // "Getting ready to go to Kitchen", not "Getting ready to Kitchen".
+    const going = navigation.state === "preparing" && where ? " to go" : "";
+    return `${words}${going}${where}${far}`;
   };
 
   const headingButtons = (yaw: number, set: (next: number) => void) => (

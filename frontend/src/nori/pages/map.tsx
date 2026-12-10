@@ -12,14 +12,21 @@ import { NavigationMapView } from "@/nori/remote/NavigationMapView";
 
 export default function NoriMap() {
   const {
-    teleop, running, connecting, connState, connect, navigation, mapPose, tel,
+    teleop, running, connecting, connState, connect, disconnect, navigation, mapPose, tel,
   } = useTeleopSession();
   const blockedReason = useConnectGate();
   const connected = running && connState === "connected";
   const latched = tel.safety === "latched";
 
   return (
-    <Panel eyebrow="map" title="Map">
+    <Panel eyebrow="map" title="Map" className="relative">
+      {/* In the card's top corner, beside the title, so it takes no line of its own. */}
+      {running && (
+        <Button size="sm" variant="destructive" onClick={disconnect}
+          className="absolute right-4 top-4">
+          Disconnect
+        </Button>
+      )}
       <p className="text-sm text-nori-h857b6b">
         The robot's latest map: click to pick a point, send the robot there. Save, drag and
         rotate your waypoints at any time.

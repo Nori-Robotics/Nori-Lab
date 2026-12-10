@@ -37,11 +37,11 @@ On Nori’s touchscreen, open **Settings → Calibration → Cameras** and choos
 
 Enter the inner-corner columns, then rows, then the square edge in metres.
 
-| Field | Phone checkerboard | Printed PDF target |
-| --- | --- | --- |
-| Inner-corner columns and rows (`--size`) | First and second numbers from the displayed `--size` | **12** columns, then **5** rows |
-| Square edge (`--square`) | Exact displayed `--square` value in metres | **`0.010`** metres |
-| Ruler confirmation | Confirm after checking both **40 mm** lines on the phone | The touchscreen may mention a phone. Confirm after measuring the **130 × 60 mm** printed grid. |
+| Field                                    | Phone checkerboard                                       | Printed PDF target                                                                             |
+| ---------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Inner-corner columns and rows (`--size`) | First and second numbers from the displayed `--size`     | **12** columns, then **5** rows                                                                |
+| Square edge (`--square`)                 | Exact displayed `--square` value in metres               | **`0.010`** metres                                                                             |
+| Ruler confirmation                       | Confirm after checking both **40 mm** lines on the phone | The touchscreen may mention a phone. Confirm after measuring the **130 × 60 mm** printed grid. |
 
 Tap **Review values**, compare them with your target, then tap **Use this target**.
 
@@ -64,12 +64,12 @@ Tap **Review values**, compare them with your target, then tap **Use this target
 
 Read the large instruction on the left of the touchscreen first. The preview on the right is mirrored, so use the directions as they appear on that screen. Keep Nori stationary and move only the checkerboard.
 
-| Prompt | What to do |
-| --- | --- |
-| **Move LEFT / RIGHT / UP / DOWN** | Slide the whole target in the direction shown. The **yellow dot** marks the center of the board as the camera sees it. The arrow points toward the **green box**, which suggests a useful position for the next view. If **Hold still** appears before the dot reaches the box, stop there. |
-| **LEFT / RIGHT / TOP / BOTTOM side closer** | Find the named edge in the mirrored preview. Tilt that edge slightly toward the lens while keeping the whole grid and white margin visible. For **TOP side closer**, tip the edge you see at the top toward the camera. With Live view off, the diagram highlights the edge in green. |
-| **Move CLOSER / FARTHER away** | Move the whole target slowly toward or away from the lens. Move closer if the squares look too small to resolve. Move farther back if the board or its white margin gets cut off. |
-| **Hold still** | Stop moving and wait for the blue **Preparing next view** bar to fill. Nori takes the image automatically. **View saved** confirms the capture. **Overall capture** tracks the full session. |
+| Prompt                                      | What to do                                                                                                                                                                                                                                                                                  |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Move LEFT / RIGHT / UP / DOWN**           | Slide the whole target in the direction shown. The **yellow dot** marks the center of the board as the camera sees it. The arrow points toward the **green box**, which suggests a useful position for the next view. If **Hold still** appears before the dot reaches the box, stop there. |
+| **LEFT / RIGHT / TOP / BOTTOM side closer** | Find the named edge in the mirrored preview. Tilt that edge slightly toward the lens while keeping the whole grid and white margin visible. For **TOP side closer**, tip the edge you see at the top toward the camera. With Live view off, the diagram highlights the edge in green.       |
+| **Move CLOSER / FARTHER away**              | Move the whole target slowly toward or away from the lens. Move closer if the squares look too small to resolve. Move farther back if the board or its white margin gets cut off.                                                                                                           |
+| **Hold still**                              | Stop moving and wait for the blue **Preparing next view** bar to fill. Nori takes the image automatically. **View saved** confirms the capture. **Overall capture** tracks the full session.                                                                                                |
 
 <div class="calibration-previews">
 <CalibrationPreview src="/calibration/guidance-position.png" alt="Position diagram with a yellow dot and a left-pointing arrow toward a green box."><strong>Position.</strong> Move the yellow dot toward the green box, then hold still as soon as prompted.</CalibrationPreview>
@@ -91,12 +91,12 @@ After capture, Nori saves a calibration for review. On **Calibration results**, 
 
 The three error values show how far the model’s predicted checkerboard corners are from the detected corners, in pixels. They use root mean square (RMS), which gives larger errors more weight. Lower is better.
 
-| Result | What it measures | Default passing value |
-| --- | --- | --- |
-| **Fitting error** | Error across the images used to fit the correction | **0.80 px or less** |
-| **Check error** | Error across separate images that were held back from fitting | **1.20 px or less** |
-| **Worst saved view** | The highest RMS error in any one fitting or check image | **2.00 px or less** |
-| **Image geometry** | Whether the correction behaves consistently across the frame, including near the edges | **Passed** |
+| Result               | What it measures                                                                       | Default passing value |
+| -------------------- | -------------------------------------------------------------------------------------- | --------------------- |
+| **Fitting error**    | Error across the images used to fit the correction                                     | **0.80 px or less**   |
+| **Check error**      | Error across separate images that were held back from fitting                          | **1.20 px or less**   |
+| **Worst saved view** | The highest RMS error in any one fitting or check image                                | **2.00 px or less**   |
+| **Image geometry**   | Whether the correction behaves consistently across the frame, including near the edges | **Passed**            |
 
 All three numerical limits must pass. Green **Good** means the value is below 75% of its limit. Yellow **Near limit** still passes, including a value exactly at the limit. Red **Redo** means the value is over the limit. Use the touchscreen verdict if your robot uses different limits.
 

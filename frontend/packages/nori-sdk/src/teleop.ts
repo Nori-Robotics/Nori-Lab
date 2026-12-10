@@ -597,6 +597,17 @@ export interface MapPose extends MapPoint {
 }
 
 /** Self-contained named-navigation reply or lifecycle snapshot. */
+/** Reply to playSound(): the robot's outcome for one clip. */
+export interface SoundStatus {
+  requestId: string;
+  /** True once the clip finished playing (or looped); false on any refusal/error. */
+  ok: boolean;
+  /** Short reason when !ok (e.g. "no speaker is listening"); absent on success. */
+  error?: string;
+  /** Seconds of audio the robot actually played (0 on failure). */
+  durationS: number;
+}
+
 export interface NavigationStatus {
   ok: boolean;
   state: NavigationState;
@@ -1162,6 +1173,14 @@ export class RemoteTeleop {
     resolve: (s: NavigationStatus) => void;
     timer: ReturnType<typeof setTimeout>;
   }>();
+  // request_id -> the pending playSound() call. A play resolves only when the
+  // robot reports the clip finished (or refused it), so this can be open for
+  // the whole clip (up to the robot's ~30 s cap).
+  private soundWaiters = new Map<string, {
+    resolve: (s: SoundStatus) => void;
+    timer: ReturnType<typeof setTimeout>;
+    retry: ReturnType<typeof setInterval>;
+  }>();
   // goalId -> its terminal status, oldest first. The one-slot navigationStat is overwritten
   // by the next trip, so a goal that was REPLACED would otherwise be forgotten before
   // anyone asked awaitNavigation() how it ended.
@@ -1491,6 +1510,65 @@ export class RemoteTeleop {
       unreachable: true,
       error,
     };
+  }
+
+  /**
+   * Play one of the operator's uploaded sound clips out of the robot's speaker
+   * (soundboard Phase 2). `url` is a fetchable (presigned) download URL for the
+   * clip — the robot fetches and decodes it; the gateway never sees the bytes.
+   * `gain` is an output level in [0,1] (the robot also hard-caps it).
+   *
+   * Resolves when the robot reports the clip finished (`ok`) or refused it
+   * (`ok:false`, `error`). A new call PREEMPTS a clip still playing. Needs the
+   * `play_sound` capability — gate the UI on supportsCapability(info,
+   * "play_sound").
+   */
+  playSound(
+    url: string,
+    soundId = "",
+    gain = 1,
+    opts?: { timeoutMs?: number },
+  ): Promise<SoundStatus> {
+    if (supportsCapability(this.ackInfo, "play_sound") === false) {
+      return Promise.reject(new Error(
+        "this robot does not advertise the play_sound capability"));
+    }
+    // A clip plays for up to the robot's ~30 s cap plus a fetch, and the reply
+    // only comes when it finishes, so wait well past that.
+    const timeoutMs = opts?.timeoutMs ?? 40000;
+    const requestId = this.requestUuid();
+    return new Promise<SoundStatus>((resolve) => {
+      const frame = {
+        type: "play_sound",
+        request_id: requestId,
+        url,
+        sound_id: soundId,
+        gain,
+      };
+      const timer = setTimeout(() => {
+        const waiter = this.soundWaiters.get(requestId);
+        if (waiter) clearInterval(waiter.retry);
+        this.soundWaiters.delete(requestId);
+        resolve({
+          requestId, ok: false,
+          error: `play_sound: no reply in ${timeoutMs}ms`, durationS: 0,
+        });
+      }, timeoutMs);
+      // Retrying the SAME request_id is safe: the robot dedups by it — a retry
+      // while the clip is playing is ignored, and after it ends re-emits the
+      // cached result. It never starts a second (preempting) play.
+      const retry = setInterval(() => { this.dcSend(frame); }, 1000);
+      this.soundWaiters.set(requestId, { resolve, timer, retry });
+      if (!this.dcSend(frame)) {
+        clearTimeout(timer);
+        clearInterval(retry);
+        this.soundWaiters.delete(requestId);
+        resolve({
+          requestId, ok: false,
+          error: "sound control channel is not open", durationS: 0,
+        });
+      }
+    });
   }
 
   private navigationRequest(
@@ -2625,6 +2703,14 @@ export class RemoteTeleop {
         requestId, "sensor stream session closed"));
     }
     this.sensorWaiters.clear();
+    for (const [requestId, waiter] of this.soundWaiters) {
+      clearTimeout(waiter.timer);
+      clearInterval(waiter.retry);
+      waiter.resolve({
+        requestId, ok: false, error: "sound session closed", durationS: 0,
+      });
+    }
+    this.soundWaiters.clear();
     if (this.mapFetch) {
       this.finishMapFetch(this.mapFetch, {
         ok: false, unreachable: true, error: "navigation session closed" });
@@ -2954,6 +3040,8 @@ export class RemoteTeleop {
       this.ingestPolicyStream(m);
     } else if (m.type === "navigation_status") {
       this.ingestNavigationStatus(m);
+    } else if (m.type === "sound_status") {
+      this.ingestSoundStatus(m);
     } else if (m.type === "navigation_map") {
       this.ingestNavigationMap(m);
     } else if (m.type === "map_pose") {
@@ -3150,6 +3238,24 @@ export class RemoteTeleop {
       : "policy stream idle");
     this.psWaiters.shift()?.(s);
     this.o.onPolicyStream?.(s);
+  }
+
+  private ingestSoundStatus(m: Record<string, unknown>) {
+    const requestId = typeof m.request_id === "string" ? m.request_id : "";
+    if (!requestId) return;
+    const status: SoundStatus = {
+      requestId,
+      ok: m.ok === true,
+      error: typeof m.error === "string" && m.error ? m.error : undefined,
+      durationS: typeof m.duration_s === "number" ? m.duration_s : 0,
+    };
+    const waiter = this.soundWaiters.get(requestId);
+    if (waiter) {
+      clearTimeout(waiter.timer);
+      clearInterval(waiter.retry);
+      this.soundWaiters.delete(requestId);
+      waiter.resolve(status);
+    }
   }
 
   private ingestNavigationStatus(m: Record<string, unknown>) {

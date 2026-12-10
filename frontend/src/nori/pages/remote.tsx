@@ -27,6 +27,7 @@ import { useConnectGate } from "@/nori/components/ConnectionPanel";
 import { servoThermalThresholds } from "@/nori/robotModels";
 import { LeaderDriver } from "@/nori/remote/LeaderDriver";
 import { playAudioFile, type ClipHandle } from "@/nori/remote/audioClip";
+import { RobotSoundPicker } from "@/nori/remote/RobotSoundPicker";
 import { isM6VideoEnabled } from "@/nori/remote/flags";
 import { prefersMobileDrive, readViewport } from "@/nori/remote/mobileRoute";
 import { useTeleopSession } from "@/nori/TeleopSessionContext";
@@ -519,6 +520,11 @@ const Remote = () => {
       <RemoteUiProvider value={ui}>
         <LayoutComponent />
       </RemoteUiProvider>
+
+      {/* Soundboard Phase 2: play an uploaded clip on the connected robot.
+          Self-gating — renders nothing unless connected AND the robot
+          advertises the play_sound capability. */}
+      <RobotSoundPicker teleop={teleop} connected={connected} />
 
       {/* Layout picker — a field-test affordance, parked at the page's tail so
           it never competes with operating controls. Locked during a session so

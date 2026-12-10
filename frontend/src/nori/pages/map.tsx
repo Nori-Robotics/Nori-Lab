@@ -19,7 +19,14 @@ export default function NoriMap() {
   const latched = tel.safety === "latched";
 
   return (
-    <Panel eyebrow="map" title="Map">
+    <Panel eyebrow="map" title="Map" className="relative">
+      {/* In the card's top corner, beside the title, so it takes no line of its own. */}
+      {running && (
+        <Button size="sm" variant="destructive" onClick={disconnect}
+          className="absolute right-4 top-4">
+          Disconnect
+        </Button>
+      )}
       <p className="text-sm text-nori-h857b6b">
         The robot's latest map: click to pick a point, send the robot there. Save, drag and
         rotate your waypoints at any time.
@@ -32,13 +39,11 @@ export default function NoriMap() {
           <span className="text-sm">
             {connecting || running ? "Connecting to the robot…" : "Connect to the robot to see its map."}
           </span>
-          {!running ? (
+          {!running && (
             <Button size="sm" variant="secondary" onClick={connect}
               disabled={connecting || !!blockedReason} title={blockedReason ?? undefined}>
               Connect
             </Button>
-          ) : (
-            <Button size="sm" variant="destructive" onClick={disconnect}>Disconnect</Button>
           )}
           {blockedReason && !running && (
             <Link to="/nori/pairing" className="text-xs text-nori-h857b6b underline">
@@ -48,9 +53,6 @@ export default function NoriMap() {
         </div>
       ) : (
         <>
-          <div className="mt-4 flex justify-end">
-            <Button size="sm" variant="destructive" onClick={disconnect}>Disconnect</Button>
-          </div>
           {latched && (
             <p role="status"
               className="mt-4 rounded-md border border-nori-hb06a1c/60 bg-nori-hfffdf7 px-3 py-2 text-sm">

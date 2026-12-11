@@ -1090,6 +1090,10 @@ const MyStuff = () => {
     // Deletable once it's in a stable state (in cloud / failed) and not
     // mid-assembly — deleting a source mid-assembly would break the job.
     const deletable = !assembling && (promoted || failed);
+    // The backend closes an upload nobody finished after a day ("Abandoned: …"): the robot no longer holds that
+    // session, so "robot will retry" would be wrong. If the robot still has the recording, it uploads it again
+    // under a new session, which then shows on its own.
+    const abandoned = failed && (b.failure_reason ?? "").startsWith("Abandoned:");
     const isPicked = picked.has(b.session_id);
     // The session-wide camera this take shows (chosen on the group's one picker).
     const sessionCamera = groupCamera[groupKey] ?? null;
@@ -1116,7 +1120,9 @@ const MyStuff = () => {
               // reclaiming its own copy.
               finishing
               ? "In cloud · clearing on robot"
-              : failed
+              : abandoned
+                ? "Upload abandoned"
+                : failed
                 ? // The robot keeps the episode and re-ships it under a new
                   // session, so this needs no operator action.
                   "Upload failed · robot will retry"

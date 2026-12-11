@@ -872,6 +872,11 @@ export function assembleDataset(
      *  estimateAssembly, or the quoted time describes a different job than the
      *  one that runs. */
     mapCameras?: string[];
+    /** Crop the idle stretches out of each episode. Defaults to TRUE, matching
+     *  the backend; pass false to keep every recorded frame. Unlike the three
+     *  options above, this one is acted on during THIS assembly rather than
+     *  being stored for a later processing pass. */
+    idleCrop?: boolean;
   }
 ): Promise<{ assembly_job_id: string; status: string }> {
   return noriRequest(baseUrl, fetcher, "/nori/datasets/assemble", {
@@ -884,6 +889,10 @@ export function assembleDataset(
       derive_maps: args.deriveMaps ?? [],
       video_processing: args.videoProcessing ?? [],
       map_cameras: args.mapCameras ?? [],
+      // Sent explicitly even when it matches the default, so the job row
+      // records what was actually chosen instead of leaving it to be inferred
+      // from an absent field.
+      idle_crop: args.idleCrop ?? true,
     },
     action: "Assemble dataset",
   });

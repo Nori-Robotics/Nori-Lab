@@ -82,6 +82,11 @@ export function AssembleModal({
   // Derive-maps + video-processing (PREP: persisted onto the job; the tools that
   // consume them are live: depth from the masking stage, normals/albedo/
   // roughness from one inverse-rendering pass on a GPU).
+  // Idle cropping. Default ON: an agent take is ~75-80% the robot holding
+  // still while the model thinks, and training on that teaches it to hold pose.
+  // Off keeps every recorded frame. The backend defaults to the same thing, so
+  // this control changes behaviour only when the user turns it off.
+  const [idleCrop, setIdleCrop] = useState(true);
   const [deriveMaps, setDeriveMaps] = useState<Set<string>>(new Set());
   const [videoProcessing, setVideoProcessing] = useState<Set<string>>(new Set());
   // Any GPU post-processing selected? Drives whether the estimate splits into
@@ -162,6 +167,7 @@ export function AssembleModal({
         deriveMaps: [...deriveMaps],
         videoProcessing: [...videoProcessing],
         mapCameras,
+        idleCrop,
       });
       // Poll to terminal. The heavy work runs in an ephemeral cloud job, so this
       // can take a few minutes; keep polling until DONE/FAILED.
@@ -191,7 +197,7 @@ export function AssembleModal({
       setError(e instanceof Error ? e.message : String(e));
       setPhase("error");
     }
-  }, [mode, targetId, name, sources, deriveMaps, videoProcessing, mapScope, baseUrl, fetchWithHeaders, onClose, onDone]);
+  }, [mode, targetId, name, sources, idleCrop, deriveMaps, videoProcessing, mapScope, baseUrl, fetchWithHeaders, onClose, onDone]);
 
   const running = phase === "running";
 
@@ -296,6 +302,25 @@ export function AssembleModal({
                 ))}
               </select>
             )}
+
+            {/* Idle cropping. Ahead of the map/video options on purpose: those
+                ADD layers to the dataset, this decides which frames are IN it. */}
+            <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-border px-3.5 py-3 transition hover:border-nori-h14131a/40">
+              <input
+                type="checkbox"
+                checked={idleCrop}
+                onChange={(e) => setIdleCrop(e.target.checked)}
+                className="mt-1"
+              />
+              <div>
+                <p className="font-semibold text-nori-h14131a">Cut out the waiting</p>
+                <p className="text-sm text-muted-foreground">
+                  {idleCrop
+                    ? "Keeps the stretches where the robot was actually being driven and drops the rest — typically about a fifth of a recording survives. Nothing the robot was commanded to do is ever removed."
+                    : "Keeps every recorded frame, including the time the robot spent holding still waiting for the model. Datasets come out several times larger and teach the policy to wait."}
+                </p>
+              </div>
+            </label>
 
             {/* Derive maps + process videos. Live: depth from the masking stage,
                 normals/albedo/roughness from one inverse-rendering pass. */}

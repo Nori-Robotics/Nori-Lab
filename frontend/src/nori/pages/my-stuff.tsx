@@ -66,6 +66,7 @@ import { AssembleModal } from "@/nori/components/AssembleModal";
 import { ExportModal } from "@/nori/components/ExportModal";
 import { UploadPolicyModal } from "@/nori/components/UploadPolicyModal";
 import { UploadDatasetModal } from "@/nori/components/UploadDatasetModal";
+import { isAbandoned } from "./recordingStatus";
 import { ALL_PARTS, finishedJobs, needs, partsForTick, runningJobIds, TICK_MS, type Part } from "./myStuffPolling";
 
 // ---- small presentational bits -------------------------------------------
@@ -219,6 +220,8 @@ type RecordingFlags = {
   inCloud: boolean;
   finishing: boolean;
   failed: boolean;
+  /** Failed because the backend closed it for inactivity: settled, nothing will retry it (recordingStatus.ts). */
+  abandoned: boolean;
   uploadActive: boolean;
 };
 // Per-bundle upload-activity evidence. The row EXISTS because the robot's
@@ -254,6 +257,7 @@ function recordingFlags(b: RawBundleEntry): RecordingFlags {
     inCloud: promoted && localCleared && !assembling,
     finishing: promoted && !localCleared && !assembling,
     failed: b.status === "FAILED" || b.status === "PROMOTION_FAILED",
+    abandoned: isAbandoned(b),
     uploadActive,
   };
 }
@@ -284,9 +288,11 @@ function summarizeGroup(
   let waiting = 0;
   let assembling = 0;
   let failed = 0;
+  let abandoned = 0;
   for (const b of group.bundles) {
     const f = recordingFlags(b);
-    if (f.failed) failed++;
+    if (f.abandoned) abandoned++;
+    else if (f.failed) failed++;
     else if (f.assembling) assembling++;
     else if (f.inCloud) inCloud++;
     // Per-bundle status ONLY. `robotReporting` is global — it means the robot
@@ -301,15 +307,22 @@ function summarizeGroup(
   if (waiting) parts.push(`${waiting} waiting`);
   if (assembling) parts.push(`${assembling} assembling`);
   if (failed) parts.push(`${failed} retrying`);
+  if (abandoned) parts.push(`${abandoned} abandoned`);
   const allInCloud = inCloud === group.bundles.length;
+  // Abandoned uploads are settled (nothing will retry them), so they must not leave a group "waiting".
+  const settledWithAbandoned = abandoned > 0 && inCloud + abandoned === group.bundles.length;
   // A failed ATTEMPT is not a failed recording: the robot keeps the episode and
   // re-ships it under a new session, so one failure must not outrank real
   // progress. It only sets the headline when nothing else is happening.
   const onlyTrouble = failed > 0 && inCloud === 0 && uploading === 0 && assembling === 0;
   return {
-    tone: onlyTrouble ? "secondary" : allInCloud ? "leaf" : "sticker",
+    tone: onlyTrouble || settledWithAbandoned ? "secondary" : allInCloud ? "leaf" : "sticker",
     pill: onlyTrouble
       ? "Retrying upload"
+      : settledWithAbandoned
+        ? inCloud
+          ? "In cloud · some abandoned"
+          : "Upload abandoned"
       : allInCloud
         ? "In cloud"
         : uploading
@@ -1093,7 +1106,7 @@ const MyStuff = () => {
     // The backend closes an upload nobody finished after a day ("Abandoned: …"): the robot no longer holds that
     // session, so "robot will retry" would be wrong. If the robot still has the recording, it uploads it again
     // under a new session, which then shows on its own.
-    const abandoned = failed && (b.failure_reason ?? "").startsWith("Abandoned:");
+    const abandoned = isAbandoned(b);
     const isPicked = picked.has(b.session_id);
     // The session-wide camera this take shows (chosen on the group's one picker).
     const sessionCamera = groupCamera[groupKey] ?? null;

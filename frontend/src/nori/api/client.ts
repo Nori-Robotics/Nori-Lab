@@ -103,6 +103,27 @@ export function settleBackendRouting(): void {
 
 export function enableDirectBackend(url: string): void {
   directBackendUrl = url.replace(/\/+$/, "");
+  enableControlBackend(import.meta.env.VITE_NORI_CONTROL_URL);
+}
+
+// -- optional control service ---------------------------------------------------
+// The task API (start, status, events, presence, answer, stop) is what keeps a robot run alive: the robot stops when
+// its worker stops hearing the backend, and a supervised run is cancelled when the Agent page's presence pings stop
+// arriving. A backend service started with NORI_SERVICE_ROLE=control serves only that run traffic, so the rest of the
+// Lab's traffic never shares its processes (reports/2026-12-11-backend-stall-build-plan.md, step 3). A hosted build
+// points the task API at it with VITE_NORI_CONTROL_URL; unset, it goes to the main backend exactly as before.
+const CONTROL_PATH = "/nori/aspire/tasks";
+let controlBackendUrl: string | null = null;
+
+export function enableControlBackend(url: string | null | undefined): void {
+  controlBackendUrl = url ? url.replace(/\/+$/, "") : null;
+}
+
+/** The backend origin a direct-mode request for `path` goes to (null when not in direct mode). */
+export function directBackendFor(path: string): string | null {
+  if (!directBackendUrl) return null;
+  const isTaskApi = path === CONTROL_PATH || path.startsWith(`${CONTROL_PATH}/`) || path.startsWith(`${CONTROL_PATH}?`);
+  return controlBackendUrl && isTaskApi ? controlBackendUrl : directBackendUrl;
 }
 
 /** True when requests go straight to Nori-Backend (hosted, LeLab-free). */
@@ -150,7 +171,7 @@ export async function noriRequest<T = unknown>(
       );
     }
     const apiPath = path.replace(/^\/nori/, "/api/v1");
-    return apiRequest<T>(directBackendUrl, withDirectAuth(fetcher), apiPath, options);
+    return apiRequest<T>(directBackendFor(path) ?? directBackendUrl, withDirectAuth(fetcher), apiPath, options);
   }
   return apiRequest<T>(baseUrl, withNoriAuth(fetcher), path, options);
 }

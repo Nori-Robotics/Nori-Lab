@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 import httpx
 
-from .utils.config import NORI_BACKEND_URL
+from .utils.config import NORI_BACKEND_URL, NORI_CONTROL_URL
 
 logger = logging.getLogger(__name__)
 
@@ -97,11 +97,20 @@ class NoriClient:
         *,
         aspire_tasks: str = f"{API}/aspire/tasks",
         socket_path: str | None = None,
+        control_url: str = NORI_CONTROL_URL,
     ):
         self.base_url = base_url.rstrip("/")
         self.aspire_tasks = aspire_tasks
         self.socket_path = socket_path
         self.jwt = jwt
+        # The cloud task API goes to the control service when one is configured (NORI_CONTROL_URL); never for the
+        # local agent, which LeLab reaches over its own socket.
+        self.control_url = "" if socket_path else (control_url or "").rstrip("/")
+
+    def _base_for(self, path: str) -> str:
+        if self.control_url and (path == f"{API}/aspire/tasks" or path.startswith(f"{API}/aspire/tasks/")):
+            return self.control_url
+        return self.base_url
 
     # -- low-level -----------------------------------------------------------------
 
@@ -123,7 +132,7 @@ class NoriClient:
         timeout: httpx.Timeout | None = None,
     ) -> Any:
         """Issue a request and return parsed JSON, raising NoriBackendError on non-2xx."""
-        url = f"{self.base_url}{path}"
+        url = f"{self._base_for(path)}{path}"
         try:
             transport = {"transport": httpx.HTTPTransport(uds=self.socket_path)} if self.socket_path else {}
             with httpx.Client(timeout=timeout or DEFAULT_TIMEOUT, **transport) as client:

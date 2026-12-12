@@ -2183,6 +2183,12 @@ def nori_aspire_harness_revision(harness_id: str, revision: int, request: Reques
     return _nori_proxy(lambda: client.aspire_harness_revision(harness_id, revision))
 
 
+@app.delete("/nori/aspire/harnesses/{harness_id}/revisions/{revision}")
+def nori_aspire_delete_harness_revision(harness_id: str, revision: int, request: Request):
+    client = _nori_client(request)
+    return _nori_proxy(lambda: client.aspire_delete_harness_revision(harness_id, revision))
+
+
 @app.delete("/nori/aspire/harnesses/{harness_id}")
 def nori_aspire_delete_harness(harness_id: str, request: Request):
     client = _nori_client(request)

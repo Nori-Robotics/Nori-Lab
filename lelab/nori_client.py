@@ -639,6 +639,11 @@ class NoriClient:
 
         return self._request("PATCH", f"{API}/aspire/harnesses/{quote(harness_id, safe='')}", json=body)
 
+    def aspire_delete_harness_revision(self, harness_id: str, revision: int) -> dict[str, Any]:
+        from urllib.parse import quote
+
+        return self._request("DELETE", f"{API}/aspire/harnesses/{quote(harness_id, safe='')}/revisions/{int(revision)}")
+
     def aspire_delete_harness(self, harness_id: str) -> dict[str, Any]:
         """Delete a harness and all its versions for good; past runs will not store it again."""
         from urllib.parse import quote

@@ -170,7 +170,7 @@ export function HarnessSettings({ settings, tune, owner, api, selected, onSelect
         <label className={labelStyle}>model
           <select className={selectStyle} value={settings.harness === "codex" ? `codex/${settings.model}` : settings.model}
             onChange={(e) => chooseModel(e.target.value.replace(/^codex\//, "") as AgentSettings["model"], e.target.value.startsWith("codex/"))}>
-            {models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+            {models.filter((m) => !("codexOnly" in m && m.codexOnly)).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             {provider === "OpenAI" && models.map((m) =>
               <option key={m.id} value={`codex/${m.id}`}>{m.label} (Codex)</option>)}
           </select>

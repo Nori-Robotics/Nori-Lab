@@ -279,6 +279,8 @@ it("keeps the Codex runtime separate from its billable model and preserves the t
   const html = renderToStaticMarkup(createElement(HarnessSettings, { settings, selected: null, tune: vi.fn(), onSelect: vi.fn() }));
   expect(html).toMatch(/<option value="codex\/gpt-6.2-astra" selected="">GPT-6.2 Astra \(Codex\)<\/option>/);
   expect(html).toContain("GPT-6.2 Sol (Codex)");
+  expect(html).toContain('<option value="codex/gpt-6.3-astra">GPT-6.3 Astra (Codex)</option>');
+  expect(html).not.toContain('<option value="gpt-6.3-astra">');
   expect(taskFields(settings)).toMatchObject({
     budget: { llm_calls: 17 },
     constraints: { model: "gpt-6.2-astra", harness: "codex", primitives: "codex" },

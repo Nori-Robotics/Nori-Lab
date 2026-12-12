@@ -29,6 +29,7 @@ export const MODELS = [
   { id: "claude-fable-5-2", label: "Claude Fable 5.2", provider: "Anthropic" },
   { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", provider: "Anthropic" },
   { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", provider: "OpenAI" },
+  { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", provider: "OpenAI", codexOnly: true },
   { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", provider: "OpenAI" },
 ] as const;
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;

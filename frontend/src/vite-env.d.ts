@@ -8,6 +8,10 @@ interface ImportMetaEnv {
   readonly VITE_SUPABASE_URL?: string;
   readonly VITE_SUPABASE_ANON_KEY?: string;
   readonly VITE_NORI_BACKEND_URL?: string;
+  // Optional: a Nori-Backend service started with NORI_SERVICE_ROLE=control. When set, the task API
+  // (/aspire/tasks: the Agent page's start, status, events, presence and stop) goes there instead of
+  // VITE_NORI_BACKEND_URL, so robot-run traffic never shares processes with the rest of the Lab.
+  readonly VITE_NORI_CONTROL_URL?: string;
   // Public origin where the hosted VR page (`/nori/vr`) is served, e.g.
   // "https://app.nori.com". Used to build the laptop→headset handoff link. Falls back to
   // the current origin when unset (correct only when the app itself is hosted there).

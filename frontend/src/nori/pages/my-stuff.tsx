@@ -66,6 +66,8 @@ import { AssembleModal } from "@/nori/components/AssembleModal";
 import { ExportModal } from "@/nori/components/ExportModal";
 import { UploadPolicyModal } from "@/nori/components/UploadPolicyModal";
 import { UploadDatasetModal } from "@/nori/components/UploadDatasetModal";
+import { isAbandoned } from "./recordingStatus";
+import { ALL_PARTS, finishedJobs, needs, partsForTick, runningJobIds, TICK_MS, type Part } from "./myStuffPolling";
 
 // ---- small presentational bits -------------------------------------------
 
@@ -218,6 +220,8 @@ type RecordingFlags = {
   inCloud: boolean;
   finishing: boolean;
   failed: boolean;
+  /** Failed because the backend closed it for inactivity: settled, nothing will retry it (recordingStatus.ts). */
+  abandoned: boolean;
   uploadActive: boolean;
 };
 // Per-bundle upload-activity evidence. The row EXISTS because the robot's
@@ -253,6 +257,7 @@ function recordingFlags(b: RawBundleEntry): RecordingFlags {
     inCloud: promoted && localCleared && !assembling,
     finishing: promoted && !localCleared && !assembling,
     failed: b.status === "FAILED" || b.status === "PROMOTION_FAILED",
+    abandoned: isAbandoned(b),
     uploadActive,
   };
 }
@@ -283,9 +288,11 @@ function summarizeGroup(
   let waiting = 0;
   let assembling = 0;
   let failed = 0;
+  let abandoned = 0;
   for (const b of group.bundles) {
     const f = recordingFlags(b);
-    if (f.failed) failed++;
+    if (f.abandoned) abandoned++;
+    else if (f.failed) failed++;
     else if (f.assembling) assembling++;
     else if (f.inCloud) inCloud++;
     // Per-bundle status ONLY. `robotReporting` is global — it means the robot
@@ -300,15 +307,22 @@ function summarizeGroup(
   if (waiting) parts.push(`${waiting} waiting`);
   if (assembling) parts.push(`${assembling} assembling`);
   if (failed) parts.push(`${failed} retrying`);
+  if (abandoned) parts.push(`${abandoned} abandoned`);
   const allInCloud = inCloud === group.bundles.length;
+  // Abandoned uploads are settled (nothing will retry them), so they must not leave a group "waiting".
+  const settledWithAbandoned = abandoned > 0 && inCloud + abandoned === group.bundles.length;
   // A failed ATTEMPT is not a failed recording: the robot keeps the episode and
   // re-ships it under a new session, so one failure must not outrank real
   // progress. It only sets the headline when nothing else is happening.
   const onlyTrouble = failed > 0 && inCloud === 0 && uploading === 0 && assembling === 0;
   return {
-    tone: onlyTrouble ? "secondary" : allInCloud ? "leaf" : "sticker",
+    tone: onlyTrouble || settledWithAbandoned ? "secondary" : allInCloud ? "leaf" : "sticker",
     pill: onlyTrouble
       ? "Retrying upload"
+      : settledWithAbandoned
+        ? inCloud
+          ? "In cloud · some abandoned"
+          : "Upload abandoned"
       : allInCloud
         ? "In cloud"
         : uploading
@@ -600,65 +614,63 @@ const MyStuff = () => {
   const [showUploadPolicy, setShowUploadPolicy] = useState(false); // BYO-policy upload modal
   const [showUploadDataset, setShowUploadDataset] = useState(false); // browser dataset/recording upload modal
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const lib = await getLibrary(baseUrl, fetchWithHeaders);
-      setLibrary(lib);
-    } catch (e) {
-      setError(friendlyErrorMessage(e));
+  // Fetch some of the page's lists (myStuffPolling.ts says which, and when).
+  const refresh = useCallback(async (parts: readonly Part[]) => {
+    const want = new Set(parts);
+    if (want.has("library")) {
+      setError(null);
+      try {
+        const lib = await getLibrary(baseUrl, fetchWithHeaders);
+        setLibrary(lib);
+      } catch (e) {
+        setError(friendlyErrorMessage(e));
+      }
     }
     // robot recordings are best-effort — a backend without the raw-bundle
     // endpoint (or no robots yet) just shows an empty section, never an error.
-    try {
-      setRobot(await getRobotRecordings(baseUrl, fetchWithHeaders));
-    } catch {
-      setRobot(null);
+    if (want.has("recordings")) {
+      try {
+        setRobot(await getRobotRecordings(baseUrl, fetchWithHeaders));
+      } catch {
+        setRobot(null);
+      }
     }
-    try {
-      setAssemblies((await getActiveAssemblies(baseUrl, fetchWithHeaders)).assemblies);
-    } catch {
-      setAssemblies([]);
+    if (want.has("jobs")) {
+      try {
+        setAssemblies((await getActiveAssemblies(baseUrl, fetchWithHeaders)).assemblies);
+      } catch {
+        setAssemblies([]);
+      }
+      try {
+        setProcessing((await getActiveProcessing(baseUrl, fetchWithHeaders)).processing);
+      } catch {
+        setProcessing([]); // absent on an older backend — panel just stays hidden
+      }
     }
-    try {
-      setProcessing((await getActiveProcessing(baseUrl, fetchWithHeaders)).processing);
-    } catch {
-      setProcessing([]); // absent on an older backend — panel just stays hidden
-    }
-    try {
-      setSounds((await listSounds(baseUrl, fetchWithHeaders)).sounds);
-    } catch {
-      setSounds([]); // absent on an older backend — the tab shows its empty state
+    if (want.has("sounds")) {
+      try {
+        setSounds((await listSounds(baseUrl, fetchWithHeaders)).sounds);
+      } catch {
+        setSounds([]); // absent on an older backend — the tab shows its empty state
+      }
     }
     setLoading(false);
   }, [baseUrl, fetchWithHeaders]);
+
+  // Everything: on open, after every user action, when a tab is shown again and when a job finishes.
+  const load = useCallback(() => refresh(ALL_PARTS), [refresh]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  // Live-refresh while any recording is in a transient state — uploading from the
-  // robot to the cloud, or being assembled into a dataset — so its badge flips on
-  // its own (uploading → in cloud, uploading-to-dataset → in cloud + new dataset).
-  const anyTransient = useMemo(() => {
-    const bundles = robot?.bundles ?? [];
-    return (
-      assemblies.length > 0 ||
-      // Live processing keeps the page refreshing so a phase/status change
-      // lands on its own. FAILED is terminal — polling it forever would be a
-      // permanent spinner.
-      processing.some((j) => j.status === "PENDING" || j.status === "RUNNING") ||
-      (robot?.on_robot_pending ?? 0) > 0 ||
-      bundles.some(
-        (b) =>
-          b.assembling === true ||
-          (b.status !== "PROMOTED" && b.status !== "FAILED" && b.status !== "PROMOTION_FAILED") ||
-          // PROMOTED but the robot hasn't confirmed its local copy is deleted yet
-          // ("Finishing on robot…") — keep polling so it flips to "In cloud" on its own.
-          (b.status === "PROMOTED" && b.assembling !== true && b.local_deleted_at == null),
-      )
-    );
-  }, [robot, assemblies, processing]);
+  // Live-refresh while something shown can still change on its own — a recording uploading from the robot,
+  // finishing on it, or being assembled into a dataset; a processing job running — so badges flip by themselves.
+  // Each list on its own schedule, and never in a hidden tab (myStuffPolling.ts).
+  const pollNeeds = useMemo(() => needs(robot, assemblies, processing, Date.now()), [robot, assemblies, processing]);
+  const polling = pollNeeds.jobs || pollNeeds.recordings;
+  const pollNeedsRef = useRef(pollNeeds);
+  pollNeedsRef.current = pollNeeds;
 
   // Newest processing job per dataset. Newest wins: a re-run after a failure
   // should show the re-run, not the stale failure.
@@ -685,10 +697,34 @@ const MyStuff = () => {
   const newAssembling = useMemo(() => assemblies.filter((a) => a.mode === "new"), [assemblies]);
 
   useEffect(() => {
-    if (!anyTransient) return;
-    const t = setInterval(() => void load(), 5000);
+    if (!polling) return;
+    let tick = 0;
+    const t = setInterval(() => {
+      tick += 1;
+      if (document.visibilityState === "hidden") return;
+      const parts = partsForTick(tick, pollNeedsRef.current);
+      if (parts.length) void refresh(parts);
+    }, TICK_MS);
     return () => clearInterval(t);
-  }, [anyTransient, load]);
+  }, [polling, refresh]);
+
+  // A hidden tab fetched nothing: catch up once when it is shown again.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [load]);
+
+  // A job that finished changed more than its own row (a new dataset, cleared "assembling" badges): refresh all.
+  const jobIds = useMemo(() => runningJobIds(assemblies, processing), [assemblies, processing]);
+  const prevJobIds = useRef<string[]>([]);
+  useEffect(() => {
+    const done = finishedJobs(prevJobIds.current, jobIds);
+    prevJobIds.current = jobIds;
+    if (done.length) void load();
+  }, [jobIds, load]);
 
   // Every policy, flattened, for the Policies column.
   const allPolicies = useMemo(() => {
@@ -1067,6 +1103,10 @@ const MyStuff = () => {
     // Deletable once it's in a stable state (in cloud / failed) and not
     // mid-assembly — deleting a source mid-assembly would break the job.
     const deletable = !assembling && (promoted || failed);
+    // The backend closes an upload nobody finished after a day ("Abandoned: …"): the robot no longer holds that
+    // session, so "robot will retry" would be wrong. If the robot still has the recording, it uploads it again
+    // under a new session, which then shows on its own.
+    const abandoned = isAbandoned(b);
     const isPicked = picked.has(b.session_id);
     // The session-wide camera this take shows (chosen on the group's one picker).
     const sessionCamera = groupCamera[groupKey] ?? null;
@@ -1093,7 +1133,9 @@ const MyStuff = () => {
               // reclaiming its own copy.
               finishing
               ? "In cloud · clearing on robot"
-              : failed
+              : abandoned
+                ? "Upload abandoned"
+                : failed
                 ? // The robot keeps the episode and re-ships it under a new
                   // session, so this needs no operator action.
                   "Upload failed · robot will retry"

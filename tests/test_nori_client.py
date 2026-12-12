@@ -162,3 +162,53 @@ def test_charge_explicit_turn_key_passes_through():
         model="m", input_tokens=1, output_tokens=1, turn_key="11111111-2222-3333-4444-555555555555"
     )
     assert c._request.call_args.kwargs["json"]["turn_key"] == "11111111-2222-3333-4444-555555555555"
+
+
+class TestControlService:
+    """NORI_CONTROL_URL: the cloud task API goes to a NORI_SERVICE_ROLE=control backend; everything else does not."""
+
+    def _record(self, monkeypatch):
+        seen = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(f"{request.url.scheme}://{request.url.host}{request.url.path}")
+            return httpx.Response(200, json={"ok": True})
+
+        real_client = httpx.Client
+
+        def patched_client(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            return real_client(*args, **kwargs)
+
+        monkeypatch.setattr(nori_client.httpx, "Client", patched_client)
+        return seen
+
+    def test_task_api_goes_to_the_control_service_when_set(self, monkeypatch):
+        seen = self._record(monkeypatch)
+        c = NoriClient(jwt="t", base_url="https://main.example", control_url="https://control.example/")
+        c._request("POST", "/api/v1/aspire/tasks/abc/presence")
+        c._request("GET", "/api/v1/aspire/tasks/abc")
+        c._request("GET", "/api/v1/library")
+        c._request("GET", "/api/v1/aspire/harnesses")
+        assert seen == [
+            "https://control.example/api/v1/aspire/tasks/abc/presence",
+            "https://control.example/api/v1/aspire/tasks/abc",
+            "https://main.example/api/v1/library",
+            "https://main.example/api/v1/aspire/harnesses",
+        ]
+
+    def test_unset_everything_goes_to_the_main_backend(self, monkeypatch):
+        seen = self._record(monkeypatch)
+        NoriClient(jwt="t", base_url="https://main.example", control_url="")._request(
+            "GET", "/api/v1/aspire/tasks/abc"
+        )
+        assert seen == ["https://main.example/api/v1/aspire/tasks/abc"]
+
+    def test_the_local_agent_socket_never_uses_it(self):
+        c = NoriClient(
+            base_url="http://localhost",
+            aspire_tasks="/tasks",
+            socket_path="/tmp/x.sock",
+            control_url="https://control.example",
+        )
+        assert c.control_url == "" and c._base_for("/api/v1/aspire/tasks/abc") == "http://localhost"

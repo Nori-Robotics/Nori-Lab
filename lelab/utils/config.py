@@ -75,6 +75,10 @@ except ImportError:  # python-dotenv is optional; env vars still work without it
 # Local-dev note: LeLab's own uvicorn binds :8000, so Nori-Backend must run on a
 # different port locally. The default below assumes `uvicorn main:app --port 8001`.
 NORI_BACKEND_URL = os.environ.get("NORI_BACKEND_URL", "http://localhost:8001").rstrip("/")
+# Optional: a Nori-Backend service started with NORI_SERVICE_ROLE=control. When set, the cloud task API
+# (/api/v1/aspire/tasks: the Agent page's start, status, events, presence and stop) goes there instead, so
+# robot-run traffic never shares processes with the rest of the Lab's traffic. Unset: NORI_BACKEND_URL, as before.
+NORI_CONTROL_URL = os.environ.get("NORI_CONTROL_URL", "").rstrip("/")
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 # The anon key is safe to ship to the browser (it only permits what Supabase RLS allows).
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", "")

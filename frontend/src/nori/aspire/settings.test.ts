@@ -5,6 +5,12 @@ import { HarnessList, HarnessSettings } from "./HarnessSettings";
 import { DEFAULT_SETTINGS, iterationSettings, loadGoal, loadSettings, modelSpeeds, parseTableZ, saveGoal, taskFields } from "./settings";
 
 describe("agent settings", () => {
+  it("submits 600 model calls and reports invalid call budgets before starting a task", () => {
+    expect(taskFields({ ...DEFAULT_SETTINGS, llmCalls: 600 }).budget?.llm_calls).toBe(600);
+    for (const llmCalls of [0, 80.5, 601]) {
+      expect(() => taskFields({ ...DEFAULT_SETTINGS, llmCalls })).toThrow("between 10 and 600");
+    }
+  });
   it("sends the tunables as constraints and a budget a pick can finish in", () => {
     const f = taskFields(DEFAULT_SETTINGS);
     expect(f.budget).toEqual({ seconds: 900, llm_calls: 80 });

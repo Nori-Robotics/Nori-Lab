@@ -36,12 +36,12 @@ Codex post-verdict report:
 
 Only the carry change is ready.
 
-- H1 · short carry · write \`carry\` · Split the carry into two moves.
+- H1 · short carry · write \`carry\` · Split the carry into two moves. Why applied? The cup slipped halfway across.
 - H1 · short carry · revert \`observe\` from revision 2 · Restore the intermediate frame.
 
 Unapplied proposals
 
-- H1 · camera · Test a second camera separately.
+- H1 · camera · Test a second camera separately. Why deferred? The second view was unavailable.
 - H2 · grasp · Collect more grasp evidence.
 
 ## Attempt 2 · success
@@ -75,9 +75,9 @@ Task ID \`task/3\` · evaluator review pending.
       { kind: "info", text: [
         "Evaluator · attempt 1 · failure · revision 4. Only the carry change is ready.", "",
         "H1 · Test a shorter carry and a new camera.",
-        "  Applied · short carry · write `carry` · Split the carry into two moves.",
+        "  Applied · short carry · write `carry` · Split the carry into two moves. Why applied? The cup slipped halfway across.",
         "  Applied · short carry · revert `observe` from revision 2 · Restore the intermediate frame.",
-        "  Unapplied · camera · Test a second camera separately.", "",
+        "  Unapplied · camera · Test a second camera separately. Why deferred? The second view was unavailable.", "",
         "H2 · Try another grasp.", "  Unapplied · grasp · Collect more grasp evidence.",
       ].join("\n") },
       { kind: "info", text: [

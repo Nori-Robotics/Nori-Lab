@@ -423,20 +423,20 @@ const Agent = () => {
 
   const start = async (clearFirst = false) => {
     if (busy || (!goal.trim() && !resumeFrom) || !robot || badTable) return;
-    if (latchHint && !clearFirst) { setConfirmClear(true); return; }   // ask once; the dialog calls start(true)
     setBusy(true); setError(null);
-    if (clearFirst) {
-      note("clearing the E-stop latch before starting");
-      try { const r = await clearEstopLatch(); note(r); }
-      catch (e) {
-        const m = e instanceof Error ? e.message : String(e);
-        note(`clear E-stop latch failed: ${m}`); setError(`Could not clear the E-stop latch, not starting: ${m}`); setBusy(false); return;
-      }
-    }
-    note(`start requested on ${robot}`);
     try {
       // The backend checks the version is this account's and hands the worker its snapshot.
       const fields = taskFields(settings, settings.harness !== "nori" ? selectedHarness : null, resumeFrom);
+      if (latchHint && !clearFirst) { setConfirmClear(true); return; }
+      if (clearFirst) {
+        note("clearing the E-stop latch before starting");
+        try { const r = await clearEstopLatch(); note(r); }
+        catch (e) {
+          const m = e instanceof Error ? e.message : String(e);
+          note(`clear E-stop latch failed: ${m}`); setError(`Could not clear the E-stop latch, not starting: ${m}`); return;
+        }
+      }
+      note(`start requested on ${robot}`);
       await yieldRobot();
       const r = await api.start({
         robot, instruction: resumeFrom ? "" : goal.trim(), budget: fields.budget,

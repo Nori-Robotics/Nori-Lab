@@ -4,7 +4,7 @@ import { harnessKind, type PickedHarness } from "./harnesses";
 import type { StartBody } from "./api";
 
 export const SPEED = { min: 0.1, max: 0.8 };
-export const LLM_CALLS = { min: 10, max: 80 };        // the backend's BUDGET_MAX
+export const LLM_CALLS = { min: 10, max: 600 };
 export const SECONDS = { min: 60, max: 1800 };
 export const TABLE_Z = { min: 0.3, max: 1.2 };
 export const CONTINUE_S = { min: 0, max: 300 };   // worker: executor.py CONTINUE_MAX_S
@@ -112,6 +112,9 @@ export function iterationSettings(s: AgentSettings): Partial<AgentSettings> {
 
 /** The request fields these settings add to a task. */
 export function taskFields(s: AgentSettings, harness?: PickedHarness | null, resumeFrom = ""): Pick<StartBody, "budget"> & { constraints: Record<string, unknown> } {
+  if (!Number.isInteger(s.llmCalls) || s.llmCalls < LLM_CALLS.min || s.llmCalls > LLM_CALLS.max) {
+    throw new Error(`Model calls must be a whole number between ${LLM_CALLS.min} and ${LLM_CALLS.max}.`);
+  }
   // A resumed iteration runs the hosted run's approved harness; a fresh task may start from a stored version.
   const saved = resumeFrom ? undefined : harness ?? undefined;
   if (saved && (saved.model !== s.model || s.harness !== harnessKind(saved.interface))) throw new Error("Choose a harness for this model.");
@@ -126,7 +129,7 @@ export function taskFields(s: AgentSettings, harness?: PickedHarness | null, res
     ? { depth: "none", world_session: false }
     : { depth_model: s.depthModel, world_session: s.worldMap };
   return {
-    budget: { seconds: clamp(s.seconds, SECONDS), llm_calls: clamp(s.llmCalls, LLM_CALLS) },
+    budget: { seconds: clamp(s.seconds, SECONDS), llm_calls: s.llmCalls },
     constraints: {
       operator_presence: s.stopOnClose, home: s.homeFirst, allow_base: s.allowBase, allow_named_navigation: s.allowBase && s.allowNamedNavigation, record_episode: s.recordEpisode, learn: !s.iterateHarness && s.learn,
       use_facts: s.useFacts, use_learned_entries: !s.iterateHarness && s.useLearnedEntries,

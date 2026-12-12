@@ -33,6 +33,12 @@ interface RobotSoundPickerProps {
   teleop: RemoteTeleop | null;
   connected: boolean;
   className?: string;
+  // Render as a section WITHIN another card (the remote page's audio card)
+  // rather than a standalone card: drops the card chrome and leads with a top
+  // divider so it reads as the audio card's lower half. The whole thing still
+  // self-gates (returns null when not capable), so the divider only ever shows
+  // when there's actually a picker under it.
+  inline?: boolean;
 }
 
 const clipLength = (ms: number | null) => {
@@ -41,7 +47,7 @@ const clipLength = (ms: number | null) => {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 };
 
-export function RobotSoundPicker({ teleop, connected, className }: RobotSoundPickerProps) {
+export function RobotSoundPicker({ teleop, connected, className, inline = false }: RobotSoundPickerProps) {
   const { baseUrl, fetchWithHeaders } = useApi();
   const [sounds, setSounds] = useState<SoundClip[]>([]);
   const [loading, setLoading] = useState(false);
@@ -104,7 +110,12 @@ export function RobotSoundPicker({ teleop, connected, className }: RobotSoundPic
   if (!capable) return null;
 
   return (
-    <div className={cn(CARD, className)}>
+    <div
+      className={cn(
+        inline ? "mt-3 border-t border-nori-h14131a/10 pt-3" : CARD,
+        className,
+      )}
+    >
       <div className="mb-2 flex items-center gap-1.5">
         <Music className="h-3.5 w-3.5 text-nori-hb06a1c" />
         <span className={EYEBROW}>Play a sound</span>

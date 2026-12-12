@@ -24,6 +24,7 @@ function guideSidebar() {
       items: [
         { text: "Getting started", link: "/a3/getting-started" },
         { text: "Hardware specs", link: "/guide/a3" },
+        { text: "Calibration", link: "/a3/calibration/" },
         {
           text: "Software specs",
           link: "/a3/packages/",

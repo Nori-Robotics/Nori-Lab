@@ -14,7 +14,17 @@ describe("agent settings", () => {
   it("sends the tunables as constraints and a budget a pick can finish in", () => {
     const f = taskFields(DEFAULT_SETTINGS);
     expect(f.budget).toEqual({ seconds: 900, llm_calls: 80 });
-    expect(f.constraints).toEqual({ model: "claude-opus-5-5", reasoning_effort: "medium", model_speed: "standard", harness: "nori", operator_presence: true, home: true, allow_base: false, record_episode: true, use_facts: true, use_learned_entries: true, learn: true, speed_factor: 0.3, depth_model: "unidepth_v2_vits", world_session: false, show_thinking: true, primitives: "position" });
+    expect(f.constraints).toEqual({ model: "claude-opus-5-5", reasoning_effort: "medium", model_speed: "standard", harness: "nori", operator_presence: true, home: true, allow_base: false, allow_named_navigation: false, record_episode: true, use_facts: true, use_learned_entries: true, learn: true, speed_factor: 0.3, depth_model: "unidepth_v2_vits", world_session: false, show_thinking: true, primitives: "position" });
+  });
+  it("only sends navigation when base driving is allowed", () => {
+    // allow_named_navigation is `allowBase && allowNamedNavigation` (settings.ts):
+    // driving to a saved waypoint IS base motion, so the nav toggle alone must
+    // never send it. Pinned because the constraint was added to settings.ts
+    // without the assertion above, which went stale silently.
+    expect(taskFields({ ...DEFAULT_SETTINGS, allowNamedNavigation: true }).constraints)
+      .toMatchObject({ allow_base: false, allow_named_navigation: false });
+    expect(taskFields({ ...DEFAULT_SETTINGS, allowBase: true, allowNamedNavigation: true }).constraints)
+      .toMatchObject({ allow_base: true, allow_named_navigation: true });
   });
   it("keeps referencing previous entries independent of writing new ones", () => {
     vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ learn: false }) });

@@ -623,14 +623,25 @@ export interface Library {
   unlinked_policies: LibraryPolicy[];
 }
 
-/** PATCH /nori/datasets/upload/{id} — rename an upload (owner-private label). */
+/** PATCH /nori/datasets/upload/{id} — rename an upload (owner-private label).
+ *
+ *  Uses noriUploadRequest, NOT noriRequest: the gated variant refuses every
+ *  path under /nori/datasets/upload on the hosted site with "This action needs
+ *  the Nori desktop app", which made renaming a recording in My Stuff
+ *  impossible on the web. That gate exists for the DESKTOP repo_id upload flow,
+ *  where the proxy reads a dataset off local disk — but renaming is plain
+ *  owner-scoped work on a row (backend `rename_upload` is
+ *  get_current_customer-scoped, 404s on another account's session and 409s on a
+ *  locked one), with nothing local about it. `getUploadSession` already reaches
+ *  this exact path ungated, so the GET worked on hosted while only the PATCH
+ *  was blocked. */
 export function renameUploadLabel(
   baseUrl: string,
   fetcher: Fetcher,
   sessionId: string,
   label: string
 ): Promise<SessionRow> {
-  return noriRequest<SessionRow>(
+  return noriUploadRequest<SessionRow>(
     baseUrl,
     fetcher,
     `/nori/datasets/upload/${encodeURIComponent(sessionId)}`,

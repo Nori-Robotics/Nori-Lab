@@ -253,16 +253,20 @@ export function AssembleModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-[20px] bg-card p-6 shadow-xl"
+        // Bounded + flex column so the OPTIONS scroll instead of the card
+        // growing past the viewport. 2rem = the overlay's p-4 on both sides;
+        // dvh rather than vh so a phone's collapsing browser chrome does not
+        // leave the footer off-screen.
+        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-[20px] bg-card p-6 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between">
+        <div className="flex shrink-0 items-start justify-between">
           <h2 className="text-lg font-bold text-nori-h14131a">Assemble into dataset</h2>
           <button onClick={onClose} className="text-muted-foreground hover:text-nori-h14131a" aria-label="Close">
             <X className="h-5 w-5" />
           </button>
         </div>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="mt-1 shrink-0 text-sm text-muted-foreground">
           {sources.length} recording{sources.length === 1 ? "" : "s"} → a trainable dataset. Episodes are
           temporally aligned and de-dropped during assembly.
         </p>
@@ -294,219 +298,227 @@ export function AssembleModal({
           </div>
         ) : (
           <>
-            <div className="mt-5 space-y-2">
-              <label className={radioCls(mode === "new")}>
-                <input
-                  type="radio"
-                  checked={mode === "new"}
-                  onChange={() => setMode("new")}
-                  className="mt-1"
-                />
-                <div>
-                  <p className="font-semibold text-nori-h14131a">Create a new dataset</p>
-                  <p className="text-sm text-muted-foreground">Start fresh from the selected recordings.</p>
-                </div>
-              </label>
-              <label className={`${radioCls(mode === "append")}${datasets.length ? "" : " pointer-events-none opacity-50"}`}>
-                <input
-                  type="radio"
-                  checked={mode === "append"}
-                  onChange={() => setMode("append")}
-                  disabled={!datasets.length}
-                  className="mt-1"
-                />
-                <div>
-                  <p className="font-semibold text-nori-h14131a">Add to an existing dataset</p>
-                  <p className="text-sm text-muted-foreground">
-                    {datasets.length
-                      ? "Append these recordings to a dataset you already have."
-                      : "No datasets yet — create one first."}
-                  </p>
-                </div>
-              </label>
-            </div>
-
-            {mode === "new" ? (
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Dataset name (optional)"
-                className="mt-4 w-full rounded-lg border border-border bg-background text-foreground px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus:border-nori-h14131a"
-              />
-            ) : (
-              <select
-                value={targetId}
-                onChange={(e) => setTargetId(e.target.value)}
-                className="mt-4 w-full rounded-lg border border-border bg-background text-foreground px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus:border-nori-h14131a"
-              >
-                {datasets.map((d) => (
-                  <option key={d.session_id} value={d.session_id}>
-                    {d.label}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {/* Idle cropping. Ahead of the map/video options on purpose: those
-                ADD layers to the dataset, this decides which frames are IN it. */}
-            <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-border px-3.5 py-3 transition hover:border-nori-h14131a/40">
-              <input
-                type="checkbox"
-                checked={idleCrop}
-                onChange={(e) => setIdleCrop(e.target.checked)}
-                className="mt-1"
-              />
-              <div>
-                <p className="font-semibold text-nori-h14131a">Cut out the waiting</p>
-                <p className="text-sm text-muted-foreground">
-                  {idleCrop
-                    ? "Keeps the stretches where the robot was actually being driven and drops the rest — typically about a fifth of a recording survives. Nothing the robot was commanded to do is ever removed."
-                    : "Keeps every recorded frame, including the time the robot spent holding still waiting for the model. Datasets come out several times larger and teach the policy to wait."}
-                </p>
-              </div>
-            </label>
-
-            {/* Cameras. Above the map/video options for the same reason idle
-                cropping is: those ADD layers, this decides what the dataset IS.
-                Hidden entirely when the backend doesn't report camera counts —
-                an older deploy keeps the previous behaviour rather than showing
-                a control that cannot be honoured. */}
-            {Object.keys(cameraCounts).length > 0 && (
-              <div className="mt-4 rounded-xl border border-border px-3.5 py-3">
-                <p className="font-semibold text-nori-h14131a">Cameras</p>
-                <p className="text-sm text-muted-foreground">
-                  Every episode in a dataset carries the same cameras. An episode
-                  missing one of these is left out and named on the finished job.
-                </p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {Object.entries(cameraCounts).map(([cam, n]) => {
-                    const on = cameras?.has(cam) ?? false;
-                    // The last remaining camera can't be unticked: a dataset
-                    // with no camera is not trainable, and silently allowing it
-                    // would only fail later.
-                    const last = on && (cameras?.size ?? 0) <= 1;
-                    return (
-                      <button
-                        key={cam}
-                        type="button"
-                        aria-pressed={on}
-                        disabled={last}
-                        title={
-                          last
-                            ? "A dataset needs at least one camera"
-                            : n < episodeTotal
-                              ? `${episodeTotal - n} of the selected episodes don't have this camera`
-                              : "Every selected episode has this camera"
-                        }
-                        onClick={() =>
-                          setCameras((prev) => {
-                            const next = new Set(prev ?? []);
-                            if (next.has(cam)) next.delete(cam);
-                            else next.add(cam);
-                            return next;
-                          })
-                        }
-                        className={`${chipCls(on)}${last ? " cursor-not-allowed" : ""}`}
-                      >
-                        {prettyOption(cam)}
-                        <span className="ml-1.5 opacity-60">
-                          {n}
-                          {n < episodeTotal ? `/${episodeTotal}` : ""}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {included !== null && (
-                  <p
-                    className={`mt-2 text-xs ${
-                      excluded > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
-                    }`}
-                  >
-                    {included} episode{included === 1 ? "" : "s"} in this dataset
-                    {excluded > 0
-                      ? ` — ${excluded} left out for missing a camera you ticked`
-                      : ", none left out"}
-                    .
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Derive maps + process videos. Live: depth from the masking stage,
-                normals/albedo/roughness from one inverse-rendering pass. */}
-            <div className="mt-4 space-y-3">
-              <div>
-                <p className="text-xs font-medium text-nori-h14131a">Derive maps</p>
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {DERIVE_MAPS.map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => toggle(setDeriveMaps, m)}
-                      className={chipCls(deriveMaps.has(m))}
-                    >
-                      {prettyOption(m)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {deriveMaps.size > 0 && (
-                <div>
-                  <p className="text-xs font-medium text-nori-h14131a">Map cameras</p>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setMapScope("overhead")}
-                      className={chipCls(mapScope === "overhead")}
-                    >
-                      Overhead only
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMapScope("all")}
-                      className={chipCls(mapScope === "all")}
-                    >
-                      All cameras
-                    </button>
+            {/* The scrolling region. ONLY the form scrolls: the heading above
+                and the estimate + Assemble button below stay put, so a long
+                option list can never push the primary action off the screen.
+                -mx-6 px-6 pulls the scrollbar out to the card edge instead of
+                leaving it inside the padding, and min-h-0 is what lets a flex
+                child actually shrink enough to scroll. */}
+            <div className="-mx-6 min-h-0 flex-1 overflow-y-auto px-6">
+              <div className="mt-5 space-y-2">
+                <label className={radioCls(mode === "new")}>
+                  <input
+                    type="radio"
+                    checked={mode === "new"}
+                    onChange={() => setMode("new")}
+                    className="mt-1"
+                  />
+                  <div>
+                    <p className="font-semibold text-nori-h14131a">Create a new dataset</p>
+                    <p className="text-sm text-muted-foreground">Start fresh from the selected recordings.</p>
                   </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Maps are generated per camera, so every extra camera multiplies
-                    the GPU time. Overhead usually carries the useful geometry.
+                </label>
+                <label className={`${radioCls(mode === "append")}${datasets.length ? "" : " pointer-events-none opacity-50"}`}>
+                  <input
+                    type="radio"
+                    checked={mode === "append"}
+                    onChange={() => setMode("append")}
+                    disabled={!datasets.length}
+                    className="mt-1"
+                  />
+                  <div>
+                    <p className="font-semibold text-nori-h14131a">Add to an existing dataset</p>
+                    <p className="text-sm text-muted-foreground">
+                      {datasets.length
+                        ? "Append these recordings to a dataset you already have."
+                        : "No datasets yet — create one first."}
+                    </p>
+                  </div>
+                </label>
+              </div>
+
+              {mode === "new" ? (
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Dataset name (optional)"
+                  className="mt-4 w-full rounded-lg border border-border bg-background text-foreground px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus:border-nori-h14131a"
+                />
+              ) : (
+                <select
+                  value={targetId}
+                  onChange={(e) => setTargetId(e.target.value)}
+                  className="mt-4 w-full rounded-lg border border-border bg-background text-foreground px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus:border-nori-h14131a"
+                >
+                  {datasets.map((d) => (
+                    <option key={d.session_id} value={d.session_id}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {/* Idle cropping. Ahead of the map/video options on purpose: those
+                  ADD layers to the dataset, this decides which frames are IN it. */}
+              <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-border px-3.5 py-3 transition hover:border-nori-h14131a/40">
+                <input
+                  type="checkbox"
+                  checked={idleCrop}
+                  onChange={(e) => setIdleCrop(e.target.checked)}
+                  className="mt-1"
+                />
+                <div>
+                  <p className="font-semibold text-nori-h14131a">Cut out the waiting</p>
+                  <p className="text-sm text-muted-foreground">
+                    {idleCrop
+                      ? "Keeps the stretches where the robot was actually being driven and drops the rest — typically about a fifth of a recording survives. Nothing the robot was commanded to do is ever removed."
+                      : "Keeps every recorded frame, including the time the robot spent holding still waiting for the model. Datasets come out several times larger and teach the policy to wait."}
                   </p>
+                </div>
+              </label>
+
+              {/* Cameras. Above the map/video options for the same reason idle
+                  cropping is: those ADD layers, this decides what the dataset IS.
+                  Hidden entirely when the backend doesn't report camera counts —
+                  an older deploy keeps the previous behaviour rather than showing
+                  a control that cannot be honoured. */}
+              {Object.keys(cameraCounts).length > 0 && (
+                <div className="mt-4 rounded-xl border border-border px-3.5 py-3">
+                  <p className="font-semibold text-nori-h14131a">Cameras</p>
+                  <p className="text-sm text-muted-foreground">
+                    Every episode in a dataset carries the same cameras. An episode
+                    missing one of these is left out and named on the finished job.
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {Object.entries(cameraCounts).map(([cam, n]) => {
+                      const on = cameras?.has(cam) ?? false;
+                      // The last remaining camera can't be unticked: a dataset
+                      // with no camera is not trainable, and silently allowing it
+                      // would only fail later.
+                      const last = on && (cameras?.size ?? 0) <= 1;
+                      return (
+                        <button
+                          key={cam}
+                          type="button"
+                          aria-pressed={on}
+                          disabled={last}
+                          title={
+                            last
+                              ? "A dataset needs at least one camera"
+                              : n < episodeTotal
+                                ? `${episodeTotal - n} of the selected episodes don't have this camera`
+                                : "Every selected episode has this camera"
+                          }
+                          onClick={() =>
+                            setCameras((prev) => {
+                              const next = new Set(prev ?? []);
+                              if (next.has(cam)) next.delete(cam);
+                              else next.add(cam);
+                              return next;
+                            })
+                          }
+                          className={`${chipCls(on)}${last ? " cursor-not-allowed" : ""}`}
+                        >
+                          {prettyOption(cam)}
+                          <span className="ml-1.5 opacity-60">
+                            {n}
+                            {n < episodeTotal ? `/${episodeTotal}` : ""}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {included !== null && (
+                    <p
+                      className={`mt-2 text-xs ${
+                        excluded > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
+                      }`}
+                    >
+                      {included} episode{included === 1 ? "" : "s"} in this dataset
+                      {excluded > 0
+                        ? ` — ${excluded} left out for missing a camera you ticked`
+                        : ", none left out"}
+                      .
+                    </p>
+                  )}
                 </div>
               )}
-              <div>
-                <p className="text-xs font-medium text-nori-h14131a">Process videos</p>
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {VIDEO_PROCESSING.map((p) => {
-                    const enabled = VIDEO_PROCESSING_ENABLED.includes(p);
-                    return (
+
+              {/* Derive maps + process videos. Live: depth from the masking stage,
+                  normals/albedo/roughness from one inverse-rendering pass. */}
+              <div className="mt-4 space-y-3">
+                <div>
+                  <p className="text-xs font-medium text-nori-h14131a">Derive maps</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {DERIVE_MAPS.map((m) => (
                       <button
-                        key={p}
+                        key={m}
                         type="button"
-                        disabled={!enabled}
-                        // Shown-but-disabled rather than hidden: these are on the
-                        // roadmap, and a user who was told the feature exists
-                        // should see it coming rather than conclude it vanished.
-                        title={enabled ? undefined : "Coming soon — the render pass runs but its output isn't downloadable yet"}
-                        onClick={() => enabled && toggle(setVideoProcessing, p)}
-                        className={
-                          enabled
-                            ? chipCls(videoProcessing.has(p))
-                            : `${chipCls(false)} cursor-not-allowed opacity-50`
-                        }
+                        onClick={() => toggle(setDeriveMaps, m)}
+                        className={chipCls(deriveMaps.has(m))}
                       >
-                        {prettyOption(p)}
+                        {prettyOption(m)}
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
                 </div>
-                {VIDEO_PROCESSING_ENABLED.length === 0 && (
-                  <p className="mt-1 text-[11px] text-muted-foreground">
-                    Relighting and colour jitter are coming soon.
-                  </p>
+                {deriveMaps.size > 0 && (
+                  <div>
+                    <p className="text-xs font-medium text-nori-h14131a">Map cameras</p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setMapScope("overhead")}
+                        className={chipCls(mapScope === "overhead")}
+                      >
+                        Overhead only
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMapScope("all")}
+                        className={chipCls(mapScope === "all")}
+                      >
+                        All cameras
+                      </button>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Maps are generated per camera, so every extra camera multiplies
+                      the GPU time. Overhead usually carries the useful geometry.
+                    </p>
+                  </div>
                 )}
+                <div>
+                  <p className="text-xs font-medium text-nori-h14131a">Process videos</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {VIDEO_PROCESSING.map((p) => {
+                      const enabled = VIDEO_PROCESSING_ENABLED.includes(p);
+                      return (
+                        <button
+                          key={p}
+                          type="button"
+                          disabled={!enabled}
+                          // Shown-but-disabled rather than hidden: these are on the
+                          // roadmap, and a user who was told the feature exists
+                          // should see it coming rather than conclude it vanished.
+                          title={enabled ? undefined : "Coming soon — the render pass runs but its output isn't downloadable yet"}
+                          onClick={() => enabled && toggle(setVideoProcessing, p)}
+                          className={
+                            enabled
+                              ? chipCls(videoProcessing.has(p))
+                              : `${chipCls(false)} cursor-not-allowed opacity-50`
+                          }
+                        >
+                          {prettyOption(p)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {VIDEO_PROCESSING_ENABLED.length === 0 && (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Relighting and colour jitter are coming soon.
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -522,7 +534,7 @@ export function AssembleModal({
                 runs to HOURS and lands afterwards as an extra layer. Collapsing
                 them into one number either hides a multi-hour job or makes
                 plain assembly look broken. */}
-            <div className="mt-4 space-y-1.5 border-t border-border pt-3 text-sm">
+            <div className="mt-4 shrink-0 space-y-1.5 border-t border-border pt-3 text-sm">
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">
                   {anyProcessing ? "Assembly time" : "Estimated time"}
@@ -561,7 +573,7 @@ export function AssembleModal({
               )}
             </div>
 
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="mt-5 flex shrink-0 justify-end gap-2">
               <Button variant="ghost" onClick={onClose}>
                 Cancel
               </Button>

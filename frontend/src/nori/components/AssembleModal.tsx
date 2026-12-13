@@ -15,6 +15,7 @@ import {
   VIDEO_PROCESSING,
   VIDEO_PROCESSING_ENABLED,
 } from "@/nori/api/client";
+import { defaultCameras } from "@/nori/remote/assembleCameras";
 
 interface DatasetOption {
   session_id: string;
@@ -98,6 +99,27 @@ export function AssembleModal({
   // usually the right trade. "all" sends [] (every camera).
   const [mapScope, setMapScope] = useState<"all" | "overhead">("overhead");
   const mapCameras = mapScope === "overhead" ? ["overhead"] : [];
+  // ---- the dataset's camera schema -----------------------------------------
+  // Every episode of a LeRobot dataset declares the SAME cameras, so a selection
+  // holding more than one camera set has to resolve to one. Left to the backend
+  // it is resolved by the first recording in the list, which is tick order: a
+  // three-camera recording first and the job dies decoding a camera the later
+  // episodes never recorded; a two-camera recording first and the extra camera
+  // is dropped from the whole dataset with nothing to show it happened. So the
+  // choice is made here, explicitly.
+  //
+  // `null` = not chosen yet, which is also what an older backend (no camera
+  // counts in the estimate) leaves it as — the request then sends [] and keeps
+  // exactly the old behaviour.
+  const [cameras, setCameras] = useState<Set<string> | null>(null);
+  const [cameraCounts, setCameraCounts] = useState<Record<string, number>>({});
+  const [included, setIncluded] = useState<number | null>(null);
+  const [excluded, setExcluded] = useState(0);
+  // Prefilled once, from the first estimate, with the cameras EVERY episode has
+  // — the largest schema that excludes nothing. Re-prefilling on later
+  // estimates would fight the user's own ticks.
+  const camerasPrefilled = useRef(false);
+  const episodeTotal = (included ?? 0) + excluded;
   const [estimateSec, setEstimateSec] = useState<number | null>(null);
   // Processing is a SEPARATE, much longer phase. undefined = not yet known,
   // null = the backend says "selected but unmeasured" (render as unknown).
@@ -131,9 +153,19 @@ export function AssembleModal({
       deriveMaps: [...deriveMaps],
       videoProcessing: [...videoProcessing],
       mapCameras,
+      cameras: cameras ? [...cameras] : [],
     })
       .then((r) => {
         if (!stale) {
+          const counts = r.cameras ?? {};
+          const total = (r.included_episode_count ?? 0) + (r.excluded_episode_count ?? 0);
+          setCameraCounts(counts);
+          setIncluded(r.included_episode_count ?? null);
+          setExcluded(r.excluded_episode_count ?? 0);
+          if (!camerasPrefilled.current && total > 0) {
+            camerasPrefilled.current = true;
+            setCameras(new Set(defaultCameras(counts, total)));
+          }
           // assembly_seconds when the backend splits the two; estimated_seconds
           // is the same number on older deploys.
           setEstimateSec(r.assembly_seconds ?? r.estimated_seconds);
@@ -149,12 +181,23 @@ export function AssembleModal({
     return () => {
       stale = true;
     };
-  }, [sources, deriveMaps, videoProcessing, mapScope, baseUrl, fetchWithHeaders]);
+  }, [sources, deriveMaps, videoProcessing, mapScope, cameras, baseUrl, fetchWithHeaders]);
 
   const submit = useCallback(async () => {
     setError(null);
     if (mode === "append" && !targetId) {
       setError("Pick a dataset to add to.");
+      return;
+    }
+    if (cameras && cameras.size === 0) {
+      setError("Pick at least one camera — a dataset with no camera can't train.");
+      return;
+    }
+    if (cameras && included === 0) {
+      setError(
+        "No recording has all of those cameras, so there would be nothing to assemble. " +
+          "Untick the ones with a low count."
+      );
       return;
     }
     setPhase("running");
@@ -167,6 +210,7 @@ export function AssembleModal({
         deriveMaps: [...deriveMaps],
         videoProcessing: [...videoProcessing],
         mapCameras,
+        cameras: cameras ? [...cameras] : [],
         idleCrop,
       });
       // Poll to terminal. The heavy work runs in an ephemeral cloud job, so this
@@ -321,6 +365,73 @@ export function AssembleModal({
                 </p>
               </div>
             </label>
+
+            {/* Cameras. Above the map/video options for the same reason idle
+                cropping is: those ADD layers, this decides what the dataset IS.
+                Hidden entirely when the backend doesn't report camera counts —
+                an older deploy keeps the previous behaviour rather than showing
+                a control that cannot be honoured. */}
+            {Object.keys(cameraCounts).length > 0 && (
+              <div className="mt-4 rounded-xl border border-border px-3.5 py-3">
+                <p className="font-semibold text-nori-h14131a">Cameras</p>
+                <p className="text-sm text-muted-foreground">
+                  Every episode in a dataset carries the same cameras. An episode
+                  missing one of these is left out and named on the finished job.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {Object.entries(cameraCounts).map(([cam, n]) => {
+                    const on = cameras?.has(cam) ?? false;
+                    // The last remaining camera can't be unticked: a dataset
+                    // with no camera is not trainable, and silently allowing it
+                    // would only fail later.
+                    const last = on && (cameras?.size ?? 0) <= 1;
+                    return (
+                      <button
+                        key={cam}
+                        type="button"
+                        aria-pressed={on}
+                        disabled={last}
+                        title={
+                          last
+                            ? "A dataset needs at least one camera"
+                            : n < episodeTotal
+                              ? `${episodeTotal - n} of the selected episodes don't have this camera`
+                              : "Every selected episode has this camera"
+                        }
+                        onClick={() =>
+                          setCameras((prev) => {
+                            const next = new Set(prev ?? []);
+                            if (next.has(cam)) next.delete(cam);
+                            else next.add(cam);
+                            return next;
+                          })
+                        }
+                        className={`${chipCls(on)}${last ? " cursor-not-allowed" : ""}`}
+                      >
+                        {prettyOption(cam)}
+                        <span className="ml-1.5 opacity-60">
+                          {n}
+                          {n < episodeTotal ? `/${episodeTotal}` : ""}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {included !== null && (
+                  <p
+                    className={`mt-2 text-xs ${
+                      excluded > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
+                    }`}
+                  >
+                    {included} episode{included === 1 ? "" : "s"} in this dataset
+                    {excluded > 0
+                      ? ` — ${excluded} left out for missing a camera you ticked`
+                      : ", none left out"}
+                    .
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Derive maps + process videos. Live: depth from the masking stage,
                 normals/albedo/roughness from one inverse-rendering pass. */}

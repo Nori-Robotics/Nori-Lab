@@ -973,6 +973,12 @@ export function assembleDataset(
      *  estimateAssembly, or the quoted time describes a different job than the
      *  one that runs. */
     mapCameras?: string[];
+    /** Camera roles the DATASET must carry — its LeRobot feature schema, not a
+     *  cost lever like mapCameras above. Episodes missing any of them are
+     *  excluded and reported on the finished job. [] (the default) leaves the
+     *  backend to derive the set from the first episode of the first recording,
+     *  which is only safe when every selected recording has the same cameras. */
+    cameras?: string[];
     /** Crop the idle stretches out of each episode. Defaults to TRUE, matching
      *  the backend; pass false to keep every recorded frame. Unlike the three
      *  options above, this one is acted on during THIS assembly rather than
@@ -990,6 +996,7 @@ export function assembleDataset(
       derive_maps: args.deriveMaps ?? [],
       video_processing: args.videoProcessing ?? [],
       map_cameras: args.mapCameras ?? [],
+      cameras: args.cameras ?? [],
       // Sent explicitly even when it matches the default, so the job row
       // records what was actually chosen instead of leaving it to be inferred
       // from an absent field.
@@ -1020,6 +1027,10 @@ export function estimateAssembly(
     videoProcessing?: string[];
     /** Cameras to derive maps for; [] = all. Cost is per (episode x camera). */
     mapCameras?: string[];
+    /** The dataset's camera schema — mirrors assembleDataset's `cameras`. Sent
+     *  so the modal can show how many episodes the choice keeps BEFORE the job
+     *  is dispatched. */
+    cameras?: string[];
   }
 ): Promise<{
   estimated_seconds: number;
@@ -1027,6 +1038,14 @@ export function estimateAssembly(
   processing_seconds?: number | null;
   frame_count: number;
   episode_count: number;
+  /** Camera role -> how many of the selected recordings' episodes have it.
+   *  Absent on a backend older than the camera schema, which is why every
+   *  caller must treat it as optional and fall back to sending no cameras. */
+  cameras?: Record<string, number>;
+  /** What the requested `cameras` would keep and drop, in EPISODES. Their sum
+   *  is the total number of episodes the manifests describe. */
+  included_episode_count?: number;
+  excluded_episode_count?: number;
 }> {
   return noriRequest(baseUrl, fetcher, "/nori/datasets/assemble/estimate", {
     method: "POST",
@@ -1035,6 +1054,7 @@ export function estimateAssembly(
       derive_maps: args.deriveMaps ?? [],
       video_processing: args.videoProcessing ?? [],
       map_cameras: args.mapCameras ?? [],
+      cameras: args.cameras ?? [],
     },
     action: "Estimate assembly time",
   });

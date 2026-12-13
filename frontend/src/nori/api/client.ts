@@ -809,13 +809,103 @@ export interface RawBundleEntry {
    *  (e.g. "all were excluded (episode-0002: camera gap 7.2s)"). null when the
    *  latest attempt succeeded or is still running — a new attempt clears it. */
   last_assembly_error?: string | null;
+  /** Ids of the owner's tags on this recording (migration 067), sorted. The
+   *  backend always sends an array — never null — so this can be mapped over
+   *  directly. Empty on a deploy where 067 isn't applied yet.
+   *
+   *  NOT the same as meta.json.tags, which is machine-written provenance
+   *  ("nori:collection:…", "aspire_task:…") and never surfaces here. */
+  tag_ids?: string[];
+}
+
+/** One of the owner's recording tags (migration 067). `color` is a palette
+ *  SLUG, not a hex value — `tagChipClass` in nori/remote/recordingTags.ts owns
+ *  each slug's light and dark rendering, because the app follows the system
+ *  theme and an arbitrary hex is unreadable in one of the two. */
+export interface RecordingTag {
+  id: string;
+  name: string;
+  color: string;
+  /** How many of the owner's recordings carry this tag, so the filter chip can
+   *  show a count without a second request. */
+  recording_count: number;
 }
 
 export interface RobotRecordings {
   bundles: RawBundleEntry[];
+  /** Every tag this account has defined, oldest first. Ships WITH the listing
+   *  so one poll paints the whole Recordings view. */
+  tags?: RecordingTag[];
   /** Episodes recorded but not yet uploaded from the robot; null if unknown
    *  (the robot hasn't reported recently / heartbeat table unavailable). */
   on_robot_pending: number | null;
+}
+
+/** POST /nori/datasets/tags — create a tag. 409 if the name already exists
+ *  (case-insensitively) or the account is at its tag limit. */
+export function createRecordingTag(
+  baseUrl: string,
+  fetcher: Fetcher,
+  name: string,
+  color: string
+): Promise<RecordingTag> {
+  return noriRequest<RecordingTag>(baseUrl, fetcher, "/nori/datasets/tags", {
+    method: "POST",
+    body: { name, color },
+    action: "Create a tag",
+  });
+}
+
+/** PATCH /nori/datasets/tags/{id} — rename and/or recolour a tag. */
+export function updateRecordingTag(
+  baseUrl: string,
+  fetcher: Fetcher,
+  tagId: string,
+  patch: { name?: string; color?: string }
+): Promise<RecordingTag> {
+  return noriRequest<RecordingTag>(
+    baseUrl,
+    fetcher,
+    `/nori/datasets/tags/${encodeURIComponent(tagId)}`,
+    { method: "PATCH", body: patch, action: "Update a tag" }
+  );
+}
+
+/** DELETE /nori/datasets/tags/{id} — remove the tag and its links. No
+ *  recording is touched: only the grouping disappears. */
+export function deleteRecordingTag(
+  baseUrl: string,
+  fetcher: Fetcher,
+  tagId: string
+): Promise<void> {
+  return noriRequest<void>(
+    baseUrl,
+    fetcher,
+    `/nori/datasets/tags/${encodeURIComponent(tagId)}`,
+    { method: "DELETE", action: "Delete a tag" }
+  );
+}
+
+/** POST /nori/datasets/tags/{id}/recordings — add or remove one tag across
+ *  many recordings in a single request. Adding is idempotent (the backend
+ *  upserts), so re-tagging an already-tagged recording is a no-op. */
+export function tagRecordings(
+  baseUrl: string,
+  fetcher: Fetcher,
+  tagId: string,
+  sessionIds: string[],
+  op: "add" | "remove"
+): Promise<{ changed: number; op: string; skipped?: number }> {
+  return noriRequest<{ changed: number; op: string; skipped?: number }>(
+    baseUrl,
+    fetcher,
+    `/nori/datasets/tags/${encodeURIComponent(tagId)}/recordings`,
+    {
+      method: "POST",
+      body: { session_ids: sessionIds, op },
+      action: op === "add" ? "Tag recordings" : "Untag recordings",
+    }
+  );
 }
 
 /** GET /nori/datasets/raw-bundles — the caller's robot recordings for My Stuff. */

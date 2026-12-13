@@ -1,4 +1,6 @@
 import { groupRecordings, matchesOutcome, OUTCOME_FILTERS, recordingOutcome, recordingName, type OutcomeFilter, type RecordingGroup } from "@/nori/remote/recordingPresentation";
+import { countWithTag, matchesTag, tagChipClass, tagSwatchClass, tagsOf } from "@/nori/remote/recordingTags";
+import { TagMenu } from "@/nori/components/TagMenu";
 // NORI: My Stuff — the customer's library. Everything captured, uploaded, and
 // trained, with the dataset→policy lineage the backend joins in GET /library.
 // One wide column with a Recordings / Datasets / Policies view switch (no
@@ -568,6 +570,9 @@ const MyStuff = () => {
   const [reviewing, setReviewing] = useState<ReviewSource | null>(null); // dataset under review
   const [view, setView] = useState<"recordings" | "datasets" | "policies" | "sounds">("recordings"); // column view picker
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>("all"); // Recordings view: show only takes with this result
+  // Recordings view: show only takes carrying this tag (null = every tag).
+  // Combines with outcomeFilter rather than replacing it.
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
   // Sound clips (soundboard phase 1). Best-effort like the other side-loads: a
   // backend without /sounds yet just shows an empty tab, never an error banner.
   const [sounds, setSounds] = useState<SoundClip[]>([]);
@@ -1056,6 +1061,25 @@ const MyStuff = () => {
     return !f.assembling && (f.promoted || f.failed) && !b.locked;
   }).length;
 
+  // The owner's recording tags, shipped inside the recordings listing (one
+  // poll paints the whole view). `?? []` covers a backend that predates
+  // migration 067, where the field is simply absent.
+  const robotTags = robot?.tags ?? [];
+  // What the Recordings view actually shows: outcome AND tag, composed. Every
+  // consumer below reads this, so the empty state, the groups and "Select all"
+  // can never disagree about what is on screen.
+  const visibleBundles = (robot?.bundles ?? []).filter(
+    (b) => matchesOutcome(b, outcomeFilter) && matchesTag(b, tagFilter),
+  );
+  // Visible AND assemblable — what "Select all" adds. Mirrors the per-group
+  // header's rule (promoted, not already being assembled) so the two agree.
+  const selectableVisibleIds = visibleBundles
+    .filter((b) => {
+      const f = recordingFlags(b);
+      return f.promoted && !f.assembling;
+    })
+    .map((b) => b.session_id);
+
   // Filtered views (top-of-column dropdowns). Recordings are unfiltered — too
   // few states/attributes to be worth it.
   const filteredPolicies = allPolicies.filter(
@@ -1173,6 +1197,26 @@ const MyStuff = () => {
       </div>
     );
 
+    // The owner's tags on this take. Read-only here: applying a tag is a bulk
+    // action on the selection (TagMenu in the selection bar), because tagging
+    // one recording at a time is the thing this feature exists to avoid.
+    const tagChips = (() => {
+      const mine = tagsOf(b, robotTags);
+      if (!mine.length) return null;
+      return (
+        <div className="flex flex-wrap gap-1">
+          {mine.map((t) => (
+            <span
+              key={t.id}
+              className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${tagChipClass(t.color)}`}
+            >
+              {t.name}
+            </span>
+          ))}
+        </div>
+      );
+    })();
+
     const capturePills = (b.robot_type || b.camera_format || b.auto_exposure) && (
       <div className="flex flex-wrap items-center gap-1.5">
         {b.robot_type && <Pill tone="accent">{b.robot_type}</Pill>}
@@ -1270,6 +1314,7 @@ const MyStuff = () => {
             {recordingOutcome(b) && <span className="inline-block rounded-full border border-border px-2 py-0.5 text-xs">{recordingOutcome(b)}</span>}
             {meta}
             {capturePills}
+            {tagChips}
             {actions && <div className="flex justify-end">{actions}</div>}
             {detailLine}
             {assemblyErr}
@@ -1322,6 +1367,7 @@ const MyStuff = () => {
           )}
           {meta}
           {capturePills}
+          {tagChips}
           {actions && <div className="flex justify-end">{actions}</div>}
           {detailLine}
           {assemblyErr}
@@ -1464,12 +1510,78 @@ const MyStuff = () => {
               ))}
             </div>
           )}
-          {(robot?.bundles?.length ?? 0) > 0 && !(robot?.bundles ?? []).some((b) => matchesOutcome(b, outcomeFilter)) && (
+          {/* Tag filter. Same chip shape as the outcome row above and it
+              COMBINES with it, rather than replacing it — "failed takes in the
+              cup-stacking set" is a question worth being able to ask. Hidden
+              until the account has a tag, so the header stays quiet for anyone
+              not using them. Counts are of what is actually on screen, not the
+              account-wide recording_count, which can include recordings this
+              robot's listing doesn't show. */}
+          {(robotTags.length > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Filter recordings by tag">
+              <span className="mr-1 text-muted-foreground">Tag</span>
+              <button
+                type="button"
+                aria-pressed={tagFilter === null}
+                onClick={() => setTagFilter(null)}
+                className={`rounded-full border border-border px-2.5 py-0.5 transition-colors ${
+                  tagFilter === null ? "bg-card text-nori-h14131a shadow-soft" : "text-muted-foreground hover:text-nori-h14131a"
+                }`}
+              >
+                All
+              </button>
+              {robotTags.map((tag) => (
+                <button
+                  key={tag.id}
+                  type="button"
+                  aria-pressed={tagFilter === tag.id}
+                  onClick={() => setTagFilter(tagFilter === tag.id ? null : tag.id)}
+                  className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 transition-colors ${
+                    tagFilter === tag.id
+                      ? `${tagChipClass(tag.color)} shadow-soft`
+                      : "border-border text-muted-foreground hover:text-nori-h14131a"
+                  }`}
+                >
+                  <span className={`h-2 w-2 rounded-full ${tagSwatchClass(tag.color)}`} />
+                  {tag.name}{" "}
+                  <span className="[font-variant-numeric:tabular-nums]">
+                    {countWithTag(robot?.bundles ?? [], tag.id)}
+                  </span>
+                </button>
+              ))}
+              {/* The whole point of a tag: select its recordings in one click,
+                  then assemble. Only offered when a filter is narrowing the
+                  list, because "select all" against everything is a footgun,
+                  and only for recordings that CAN be assembled. */}
+              {tagFilter && selectableVisibleIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPicked((prev) => {
+                      const next = new Set(prev);
+                      const all = selectableVisibleIds.every((id) => next.has(id));
+                      if (all) selectableVisibleIds.forEach((id) => next.delete(id));
+                      else selectableVisibleIds.forEach((id) => next.add(id));
+                      return next;
+                    })
+                  }
+                  className="ml-1 rounded-full border border-nori-h14131a px-2.5 py-0.5 font-medium text-nori-h14131a transition-colors hover:bg-nori-h14131a/10"
+                >
+                  {selectableVisibleIds.every((id) => picked.has(id))
+                    ? "Clear selection"
+                    : `Select all ${selectableVisibleIds.length}`}
+                </button>
+              )}
+            </div>
+          )}
+          {(robot?.bundles?.length ?? 0) > 0 && visibleBundles.length === 0 && (
             <p className="rounded-[20px] border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
-              No recordings with this outcome.
+              {tagFilter
+                ? "No recordings match this tag and outcome."
+                : "No recordings with this outcome."}
             </p>
           )}
-          {groupRecordings((robot?.bundles ?? []).filter((b) => matchesOutcome(b, outcomeFilter))).map((group) => {
+          {groupRecordings(visibleBundles).map((group) => {
             // Render flat ONLY for a truly single-episode take. A single bundle
             // that itself holds many episodes (an older one-bundle-per-session
             // recording) still gets the expandable group header, so past
@@ -1570,6 +1682,14 @@ const MyStuff = () => {
                 <Button variant="ghost" size="sm" onClick={() => setPicked(new Set())}>
                   Clear
                 </Button>
+                <TagMenu
+                  bundles={robot?.bundles ?? []}
+                  tags={robotTags}
+                  sessionIds={picked}
+                  baseUrl={baseUrl}
+                  fetchWithHeaders={fetchWithHeaders}
+                  onChanged={() => void load()}
+                />
                 {deletablePickedCount > 0 && (
                   <Button
                     variant="ghost"

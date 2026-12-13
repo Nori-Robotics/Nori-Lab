@@ -92,7 +92,17 @@ export function UploadPolicyModal({
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="w-full max-w-md rounded-[20px] bg-card p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+      {/* Bounded + scrolling: the card used to grow with its contents and run
+          off the viewport on a short window, taking its buttons with it. 2rem =
+          the overlay's p-4 on both sides; dvh rather than vh so a phone's
+          collapsing browser chrome does not hide the bottom. The whole card
+          scrolls here, unlike AssembleModal, whose action sits BELOW a long
+          option list and so has to be pinned — these put theirs inline with the
+          fields it belongs to. */}
+      <div
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-[20px] bg-card p-6 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-start justify-between">
           <h2 className="text-lg font-bold text-nori-h14131a">Upload a policy</h2>
           <button onClick={onClose} className="text-muted-foreground hover:text-nori-h14131a" aria-label="Close">

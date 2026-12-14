@@ -341,6 +341,7 @@ describe("MockDaemonSim pose (capability pose_targets)", () => {
       "sensor_streams",
       "navigation_map",
       "navigation_goal_pose",
+      "play_sound",
     ]);
     sim.tick(0);
     const replies = sim.handleFrame(

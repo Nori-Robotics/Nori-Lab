@@ -755,6 +755,35 @@ replies additionally provide stable `episodeId`, `pendingReviews`,
 `activeReviewEpisodeId`, and `episodeRemoved`. `reviewSupported` is true only
 when explicitly advertised by the robot. A status response is not upload status.
 
+## Playing a sound-library clip (capability `play_sound`)
+
+`playSound` asks the robot to play a clip from the operator's sound library. The robot downloads
+and plays it itself, so nothing streams from your app and a network drop mid-clip doesn't cut it.
+Get a short-lived link from the backend first, then hand it over:
+
+```ts
+if (supportsCapability(teleop.robotInfo(), "play_sound")) {
+  const { url } = await (
+    await fetch(`${backend}/sounds/${soundId}/url`, { headers })
+  ).json();
+  const status = await teleop.playSound(url, soundId, 0.8); // gain 0-1
+  if (!status.ok) console.warn("clip not played:", status.error);
+}
+```
+
+- **Needs an authorized private session** (the same authority as navigation); otherwise the
+  promise resolves with `ok: false`.
+- **Resolves when the clip finishes**, not when it starts (default timeout 40 s: clips are capped
+  at 30 s on the robot, plus the download). `durationS` is what actually played.
+- **One clip at a time.** A new `playSound` preempts the one playing; the preempted call resolves
+  with `ok: false, error: "preempted"`.
+- **Use the normalised link** (`/sounds/{id}/url`, not `original=true`): robots play only the
+  backend's WAV, from its sounds bucket, and refuse redirects and other hosts.
+- Retries are safe: the SDK resends with the same request ID and the robot never plays twice.
+
+Wire format: `play_sound` / `sound_status` in nori-protocol. The mock robot does not implement it
+yet, so `playSound` rejects there (the capability is not advertised).
+
 ## Streaming audio to the robot speaker
 
 `sendClipAudio` streams an arbitrary audio **track** to the robot's speaker over the same

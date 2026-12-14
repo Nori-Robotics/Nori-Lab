@@ -98,6 +98,22 @@ export function currentMa(rawLsb: number): number {
 // mirrors Torque_Limit's 0..600 span, which is a duty scale rather than a current scale.
 export const CURRENT_FULL_LSB = 600;
 
+// nori-protocol bounds the robot enforces (session/navigation.json, session/record.json).
+// Checked client-side so a bad value fails here with a reason instead of on the robot;
+// sdk-conformance tests pin them to the schemas.
+export const NAVIGATION_NAME_MAX_CHARS = 100;
+export const RECORD_TAG_MAX_CHARS = 64;
+
+/** The `nori:collection:<id>` episode tag, refused when it exceeds the spec's tag length. */
+export function collectionTag(collectionId: string): string {
+  const tag = `nori:collection:${collectionId}`;
+  if (tag.length > RECORD_TAG_MAX_CHARS) {
+    throw new RangeError(
+      `collection id too long: the tag "${tag.slice(0, 24)}..." exceeds ${RECORD_TAG_MAX_CHARS} characters`);
+  }
+  return tag;
+}
+
 export interface TelemetryView {
   loopHz: number;
   safety: SafetyState;
@@ -201,11 +217,16 @@ export interface DaemonStatus {
   //   bus_lost           USB servo bus disconnected → daemon is restarting itself
   //   unauthorized       agent token mismatch (provisioning problem)
   //   unreachable | connection_lost   daemon down or restarting (no more-specific reason)
+  //   motion_disabled    motion switched off in the robot's configuration (A3; not a fault,
+  //                      and it will not come back on its own)
   reason?: string;
   detail?: string; // operator-facing text; carries the daemon's own message when it sent one
   // online only — whether the arm buses are armed (arbiter ownership held by the
   // gateway). Absent on robots whose gateway predates arming support.
   armed?: boolean;
+  // A3: an operator asked to arm and has not since disarmed (online or offline). True with
+  // armed false means arming is in progress or blocked; see activation_detail.
+  arm_requested?: boolean;
   // online only — motion-stack activation state: "arming" | "running" (guarded
   // activation in progress, motors not commandable yet), "active" (ready),
   // "disarming", "inactive". Absent on older gateways.
@@ -264,6 +285,15 @@ export interface RobotAlert {
   severity: string; // "info" | "warning" | "critical"
   active: boolean;
   message: string;
+  // Present on latching alerts (thermal lockout): true while the robot holds the lockout
+  // until the operator acts, not merely until the condition clears.
+  latched?: boolean;
+  // Thermal alerts: the hottest servo's temperature, degrees C.
+  hottest_c?: number;
+  // The joint the alert is about, when it names one.
+  joint?: string;
+  // Robot clock, ns since the epoch.
+  ts_ns?: number;
 }
 
 export interface ConnectStatus {
@@ -546,6 +576,11 @@ export interface RecordState {
   // acknowledged it). Absent on robots that predate the stereo vocabulary,
   // so the UI can distinguish "enforcing" from "silently ignored".
   stereo?: boolean;
+  // L2: the session directory name (e.g. "20260729T201358Z-nori-l2-1002"). Absent on A3.
+  session?: string;
+  // Diagnostics: estimated frames dropped per stream, and recorder queue drops.
+  droppedFramesEst?: Record<string, number>;
+  queueDrops?: number;
   error?: string;
 }
 
@@ -596,7 +631,6 @@ export interface MapPose extends MapPoint {
   mapSha256: string;
 }
 
-/** Self-contained named-navigation reply or lifecycle snapshot. */
 /** Reply to playSound(): the robot's outcome for one clip. */
 export interface SoundStatus {
   requestId: string;
@@ -608,6 +642,7 @@ export interface SoundStatus {
   durationS: number;
 }
 
+/** Self-contained named-navigation reply or lifecycle snapshot. */
 export interface NavigationStatus {
   ok: boolean;
   state: NavigationState;
@@ -1533,6 +1568,14 @@ export class RemoteTeleop {
       return Promise.reject(new Error(
         "this robot does not advertise the play_sound capability"));
     }
+    // The spec's bounds (play_sound.json); the robot refuses anything else.
+    if (!url.startsWith("https://")) {
+      return Promise.reject(new RangeError(
+        "playSound needs an https:// link (the backend's presigned clip URL)"));
+    }
+    if (!(gain >= 0 && gain <= 1)) {
+      return Promise.reject(new RangeError(`playSound gain must be between 0 and 1, not ${gain}`));
+    }
     // A clip plays for up to the robot's ~30 s cap plus a fetch, and the reply
     // only comes when it finishes, so wait well past that.
     const timeoutMs = opts?.timeoutMs ?? 40000;
@@ -1586,6 +1629,12 @@ export class RemoteTeleop {
     if (supportsCapability(this.ackInfo, capability) === false) {
       return Promise.reject(new Error(
         `this robot does not advertise the ${capability} capability`));
+    }
+    for (const [label, value] of [["name", fields.name], ["new_name", fields.new_name]] as const) {
+      if (value !== undefined && !(value.length >= 1 && value.length <= NAVIGATION_NAME_MAX_CHARS)) {
+        return Promise.reject(new RangeError(
+          `navigation ${label} must be 1-${NAVIGATION_NAME_MAX_CHARS} characters`));
+      }
     }
     const requestId = this.requestUuid();
     return new Promise<NavigationStatus>((resolve) => {
@@ -1979,6 +2028,12 @@ export class RemoteTeleop {
     action: "start" | "stop" | "status",
     opts?: { dest?: "laptop" | "cloud"; target?: string; token?: string; timeoutMs?: number },
   ): Promise<PolicyStreamStatus> {
+    // The A3 gateway ignores policy_stream and does not advertise it: fail now rather than
+    // after the timeout. Robots that predate capabilities (undefined) are still tried.
+    if (supportsCapability(this.ackInfo, "policy_stream") === false) {
+      return Promise.resolve({ ok: false, streaming: false, dest: null,
+        error: "this robot does not advertise the policy_stream capability" });
+    }
     const frame: Record<string, unknown> = { type: "policy_stream", action };
     if (opts?.dest) frame.dest = opts.dest;
     if (opts?.target) frame.target = opts.target;
@@ -2039,19 +2094,15 @@ export class RemoteTeleop {
     this.sendCmd(cmd);
   }
 
-  // Ask the robot to arm/disarm its motor buses (arbiter ownership on the robot side).
-  // Fire-and-forget like ordinary verbs; the truthful armed state comes BACK on
-  // daemon_status.armed — render that, never this call. Robots without arming support
-  // ignore the verb and never report `armed`.
   /**
    * Mirror a diagnostic line into the ROBOT's journal.
    *
-   * Debug facility, not a product surface. The VR client's own log panel is
-   * invisible while an immersive session is running, so reading it means taking
-   * the headset off — which turned every axis/sign iteration into a multi-minute
-   * round trip. This puts the same line where `journalctl -u nori-gateway -f`
-   * can see it. The robot caps length and rate, ignores it entirely on older
-   * builds, and can never act on it.
+   * Debug facility, not a product surface, and NOT in nori-protocol. The VR client's own
+   * log panel is invisible while an immersive session is running, so this was meant to put
+   * the same line where `journalctl -u nori-gateway -f` can see it. As of 2026-12 NO robot
+   * handles `client_log`: the A3 gateway drops it and the L2 bridge has no handler, so the
+   * line goes nowhere. Harmless (fire-and-forget, never acted on); kept for the VR debug
+   * call sites until a robot implements it.
    */
   clientLog(text: string) {
     if (!text) return;
@@ -2062,6 +2113,10 @@ export class RemoteTeleop {
     }
   }
 
+  // Ask the robot to arm/disarm its motor buses (arbiter ownership on the robot side).
+  // Fire-and-forget like ordinary verbs; the truthful armed state comes BACK on
+  // daemon_status.armed — render that, never this call. Robots without arming support
+  // ignore the verb and never report `armed`.
   setArmed(on: boolean) {
     this.dcSend({ type: "command", [on ? "arm" : "disarm"]: true });
     this.log(on ? "arm requested" : "disarm requested — support the arms; they de-torque");
@@ -2103,19 +2158,23 @@ export class RemoteTeleop {
   // the laptop adds load (e.g. streaming a clip to the speaker). "low" cuts the x264 bitrate
   // on the robot; "normal" restores the default; a NUMBER requests that exact kbps (clamped
   // robot-side to its --bitrate ceiling — this is what the ABR loop streams). Intercepted by
-  // webrtc_robot.py (never reaches the daemon), exactly like {type:"call"} — no nori-protocol
-  // change, no version bump. NOTE: while connected, the ABR loop re-asserts its own target
-  // every second, so a manual value only sticks if the loop is stopped first.
+  // the bridge (never reaches the daemon); the wire shape is nori-protocol session/video.json,
+  // whose bitrate is a positive integer. NOTE: while connected, the ABR loop re-asserts its
+  // own target every second, so a manual value only sticks if the loop is stopped first.
   setVideoQuality(quality: "low" | "normal" | number) {
-    this.dcSend(typeof quality === "number"
-      ? { type: "video", bitrate: quality }
-      : { type: "video", quality });
+    if (typeof quality === "number") {
+      const kbps = Math.round(quality);
+      if (!(kbps > 0)) throw new RangeError(`video bitrate must be a positive kbps, not ${quality}`);
+      this.dcSend({ type: "video", bitrate: kbps });
+    } else {
+      this.dcSend({ type: "video", quality });
+    }
   }
 
   // W2.11 on-robot episode recording: drive the robot's always-on recorder (the Pi
   // spools full-quality frames + telemetry + actions for policy training — NOT the
   // degraded live stream you're watching). Bridge-intercepted like {type:"video"}/
-  // {type:"call"} — never reaches the daemon, no nori-protocol change. The reply
+  // {type:"call"} — never reaches the daemon; wire shape: nori-protocol session/record.json. The reply
   // arrives as onRecord / recordState(); a robot with recording disabled answers
   // {ok:false, error:"recorder unreachable"} within ~1 s rather than staying silent.
   //
@@ -2140,7 +2199,7 @@ export class RemoteTeleop {
     },
   ) {
     const msg: Record<string, unknown> = { type: "record", action };
-    if (opts?.collectionId && action === "episode_start") msg.tags = [`nori:collection:${opts.collectionId}`];
+    if (opts?.collectionId && action === "episode_start") msg.tags = [collectionTag(opts.collectionId)];
     if (opts?.outcome) msg.outcome = opts.outcome;
     // Task rides episode_start too: if session_start dropped on the unreliable
     // control channel, the robot auto-opens a session on episode_start and needs
@@ -2161,7 +2220,13 @@ export class RemoteTeleop {
     if (opts.stereo !== undefined) payload.stereo = opts.stereo;
     if (opts.reviewRequired !== undefined) payload.review_required = opts.reviewRequired;
     if (opts.episodeId) payload.episode_id = opts.episodeId;
-    if (opts.collectionId && action === "episode_start") payload.tags = [`nori:collection:${opts.collectionId}`];
+    if (opts.collectionId && action === "episode_start") {
+      try {
+        payload.tags = [collectionTag(opts.collectionId)];
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    }
     if (opts.outcome) payload.outcome = opts.outcome;
     return this.recordRequests.request(action, payload, timeoutMs);
   }
@@ -2276,6 +2341,11 @@ export class RemoteTeleop {
     const wired = this.attachTrack("audio", this.micTrack);
     this.call.micSending = wired && !this.call.micMuted;
     if (!wired) this.log("mic captured, but robot offered no audio uplink — not transmitting (Pi M3 pending)");
+    if (supportsCapability(this.ackInfo, "call") === false) {
+      // The A3 gateway does not advertise call and ignores the frame; mic audio still rides
+      // the WebRTC track, so this warns rather than refusing.
+      this.log("this robot does not advertise the call capability; the call frame is ignored");
+    }
     this.dcSend({ type: "call", state: "join", mic_muted: this.call.micMuted });
     this.emitCall();
     return this.callState();
@@ -3075,7 +3145,12 @@ export class RemoteTeleop {
     const active = m.active !== false;
     const severity = String(m.severity ?? "info");
     this.log(`robot alert [${code}]${active ? "" : " (cleared)"}: ${message}`);
-    this.o.onAlert?.({ code, severity, active, message });
+    const alert: RobotAlert = { code, severity, active, message };
+    if (typeof m.latched === "boolean") alert.latched = m.latched;
+    if (typeof m.hottest_c === "number") alert.hottest_c = m.hottest_c;
+    if (typeof m.joint === "string" && m.joint) alert.joint = m.joint;
+    if (typeof m.ts_ns === "number") alert.ts_ns = m.ts_ns;
+    this.o.onAlert?.(alert);
     if (code === "session_evicted" && active) {
       this.heldOff = true;
       this.connected = false;
@@ -3193,6 +3268,7 @@ export class RemoteTeleop {
     if (typeof m.reason === "string" && m.reason) s.reason = m.reason;
     if (typeof m.detail === "string" && m.detail) s.detail = m.detail;
     if (typeof m.armed === "boolean") s.armed = m.armed;
+    if (typeof m.arm_requested === "boolean") s.arm_requested = m.arm_requested;
     if (typeof m.activation === "string" && m.activation) s.activation = m.activation;
     if (typeof m.activation_detail === "string" && m.activation_detail) s.activation_detail = m.activation_detail;
     if (typeof m.estop === "string" && m.estop) s.estop = m.estop;
@@ -3200,7 +3276,8 @@ export class RemoteTeleop {
     if (!s.state) return;
     const prev = this.daemonStat;
     if (prev && prev.state === s.state && prev.reason === s.reason && prev.detail === s.detail
-        && prev.armed === s.armed && prev.activation === s.activation
+        && prev.armed === s.armed && prev.arm_requested === s.arm_requested
+        && prev.activation === s.activation
         && prev.activation_detail === s.activation_detail
         && prev.estop === s.estop && prev.estop_detail === s.estop_detail) return;
     this.daemonStat = s;
@@ -3510,6 +3587,12 @@ export class RemoteTeleop {
         p !== null && typeof p === "object" && typeof p.episode_id === "string" && typeof p.task === "string",
     ).map((p) => ({ episodeId: p.episode_id, task: p.task,
       ...(p.decision === "keep" || p.decision === "reject" ? { decision: p.decision } : {}) }));
+    if (typeof m.session === "string" && m.session) s.session = m.session;
+    if (m.dropped_frames_est && typeof m.dropped_frames_est === "object") {
+      s.droppedFramesEst = Object.fromEntries(Object.entries(m.dropped_frames_est as Record<string, unknown>)
+        .filter((e): e is [string, number] => typeof e[1] === "number"));
+    }
+    if (typeof m.queue_drops === "number") s.queueDrops = m.queue_drops;
     this.recStat = s;
     if (requestId) this.recordRequests.accept(requestId, s);
     else this.recordStatusProbe.accept(s);

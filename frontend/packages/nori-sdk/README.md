@@ -763,7 +763,9 @@ Get a short-lived link from the backend first, then hand it over:
 
 ```ts
 if (supportsCapability(teleop.robotInfo(), "play_sound")) {
-  const { url } = await (await fetch(`${backend}/sounds/${soundId}/url`, { headers })).json();
+  const { url } = await (
+    await fetch(`${backend}/sounds/${soundId}/url`, { headers })
+  ).json();
   const status = await teleop.playSound(url, soundId, 0.8); // gain 0-1
   if (!status.ok) console.warn("clip not played:", status.error);
 }

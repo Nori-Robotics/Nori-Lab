@@ -1,0 +1,73 @@
+# @nori/sdk conformance with the nori-protocol spec (Nori-Robotics/Nori-Protocol).
+#
+# Validates every frame the SDK sends and the mock robot emits against the spec's schemas,
+# checks message types and capabilities both ways, and that client-side bounds equal the
+# spec's (frontend/src/nori/sdk-conformance). Mirrors nori-sdk-py's ci.yml. The nightly run
+# catches a spec change that this SDK has not mirrored yet, without a commit here.
+name: SDK conformance
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - "frontend/packages/nori-sdk/**"
+      - "frontend/src/nori/sdk-conformance/**"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - ".github/workflows/sdk_conformance.yml"
+  push:
+    branches: [main]
+    paths:
+      - "frontend/packages/nori-sdk/**"
+      - "frontend/src/nori/sdk-conformance/**"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - ".github/workflows/sdk_conformance.yml"
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    name: SDK vs nori-protocol
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      # The spec is a public repo: no token needed.
+      - name: Check out nori-protocol
+        uses: actions/checkout@v6.0.3
+        with:
+          repository: Nori-Robotics/Nori-Protocol
+          path: spec/nori-protocol
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install
+        working-directory: frontend
+        run: npm ci
+      - name: Run the conformance suite
+        working-directory: frontend
+        # Set explicitly: _spec.ts THROWS on a set-but-invalid path, so a broken checkout
+        # fails instead of skipping conformance green.
+        env:
+          NORI_PROTOCOL_DIR: ${{ github.workspace }}/spec/nori-protocol
+        run: npx vitest run src/nori/sdk-conformance
+      - name: Guard against a silently empty run
+        working-directory: frontend
+        env:
+          NORI_PROTOCOL_DIR: ${{ github.workspace }}/spec/nori-protocol
+        run: |
+          n=$(npx vitest list src/nori/sdk-conformance 2>/dev/null | grep -c . || true)
+          echo "collected $n tests"
+          [ "$n" -ge 100 ] || { echo "expected at least 100 conformance tests"; exit 1; }

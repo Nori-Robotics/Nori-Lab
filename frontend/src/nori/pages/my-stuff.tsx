@@ -1,5 +1,10 @@
 import { groupRecordings, matchesOutcome, OUTCOME_FILTERS, recordingOutcome, recordingName, type OutcomeFilter, type RecordingGroup } from "@/nori/remote/recordingPresentation";
 import { countWithTag, matchesTag, tagChipClass, tagSwatchClass, tagsOf } from "@/nori/remote/recordingTags";
+import {
+  QUALITY_CHIP_CLASS,
+  cameraQualityVerdict,
+  shouldShowQualityChip,
+} from "@/nori/remote/cameraQuality";
 import { TagMenu } from "@/nori/components/TagMenu";
 // NORI: My Stuff — the customer's library. Everything captured, uploaded, and
 // trained, with the dataset→policy lineage the backend joins in GET /library.
@@ -1217,6 +1222,30 @@ const MyStuff = () => {
       );
     })();
 
+    // Per-camera quality, measured at upload by running the real assembly
+    // quarantine gate (backend datasets/camera_quality.py). Shown ONLY when
+    // something is wrong: a green chip on every card is noise, and the whole
+    // value here is spotting the exception before it costs a two-hour assembly.
+    // Judged on every camera the recording has, because the dataset's camera
+    // choice isn't made yet on this screen -- the assemble modal re-judges it
+    // against the actual selection.
+    const qualityChip = (() => {
+      const v = cameraQualityVerdict(b.camera_quality);
+      if (!shouldShowQualityChip(v)) return null;
+      const detail = v.cameras
+        .map((c) => `${c.role}: gap ${c.stat.max_gap_s.toFixed(2)}s` +
+          ((c.stat.ends_early_s ?? 0) >= 1 ? `, stopped ${Math.round(c.stat.ends_early_s ?? 0)}s early` : ""))
+        .join("\n");
+      return (
+        <span
+          title={`Measured at upload with the assembly gate.\n${detail}`}
+          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${QUALITY_CHIP_CLASS[v.level]}`}
+        >
+          {v.summary}
+        </span>
+      );
+    })();
+
     const capturePills = (b.robot_type || b.camera_format || b.auto_exposure) && (
       <div className="flex flex-wrap items-center gap-1.5">
         {b.robot_type && <Pill tone="accent">{b.robot_type}</Pill>}
@@ -1314,6 +1343,7 @@ const MyStuff = () => {
             {recordingOutcome(b) && <span className="inline-block rounded-full border border-border px-2 py-0.5 text-xs">{recordingOutcome(b)}</span>}
             {meta}
             {capturePills}
+            {qualityChip && <div className="flex flex-wrap gap-1">{qualityChip}</div>}
             {tagChips}
             {actions && <div className="flex justify-end">{actions}</div>}
             {detailLine}
@@ -1367,6 +1397,7 @@ const MyStuff = () => {
           )}
           {meta}
           {capturePills}
+          {qualityChip && <div className="flex flex-wrap gap-1">{qualityChip}</div>}
           {tagChips}
           {actions && <div className="flex justify-end">{actions}</div>}
           {detailLine}

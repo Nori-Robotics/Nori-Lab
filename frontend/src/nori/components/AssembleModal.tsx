@@ -115,6 +115,17 @@ export function AssembleModal({
   const [cameraCounts, setCameraCounts] = useState<Record<string, number>>({});
   const [included, setIncluded] = useState<number | null>(null);
   const [excluded, setExcluded] = useState(0);
+  // Of the recordings the camera choice KEEPS, how many the assembly quarantine
+  // gate will then throw out for camera dropouts -- predicted from the
+  // per-camera quality measured when each recording uploaded. Job f0e20728 is
+  // why this is here: 53 recordings dispatched, ~1.5 h of Modal time (plus a
+  // preemption and a restart from episode 1), 41 episodes out, and no way to
+  // have known beforehand. Null = an older backend that doesn't predict.
+  const [quarantined, setQuarantined] = useState<number | null>(null);
+  const [uncertain, setUncertain] = useState(0);
+  const [unmeasured, setUnmeasured] = useState(0);
+  const [quarantineReasons, setQuarantineReasons] = useState<string[]>([]);
+  const [showReasons, setShowReasons] = useState(false);
   // Prefilled once, from the first estimate, with the cameras EVERY episode has
   // — the largest schema that excludes nothing. Re-prefilling on later
   // estimates would fight the user's own ticks.
@@ -162,6 +173,10 @@ export function AssembleModal({
           setCameraCounts(counts);
           setIncluded(r.included_episode_count ?? null);
           setExcluded(r.excluded_episode_count ?? 0);
+          setQuarantined(r.predicted_quarantine_count ?? null);
+          setUncertain(r.predicted_uncertain_count ?? 0);
+          setUnmeasured(r.unmeasured_count ?? 0);
+          setQuarantineReasons(r.predicted_quarantine_reasons ?? []);
           if (!camerasPrefilled.current && total > 0) {
             camerasPrefilled.current = true;
             setCameras(new Set(defaultCameras(counts, total)));
@@ -440,6 +455,48 @@ export function AssembleModal({
                         : ", none left out"}
                       .
                     </p>
+                  )}
+                  {/* The quality prediction. Separate from the camera-count line
+                      above because it answers a different question: that one is
+                      "does this recording HAVE the cameras", this one is "did
+                      those cameras actually work". */}
+                  {quarantined !== null && (quarantined > 0 || uncertain > 0 || unmeasured > 0) && (
+                    <div className="mt-2 space-y-1 text-xs">
+                      {quarantined > 0 && (
+                        <p className="text-amber-700 dark:text-amber-400">
+                          {quarantined} more will be dropped for camera stalls
+                          {included !== null ? ` — about ${Math.max(0, included - quarantined)} episodes will actually assemble` : ""}
+                          .{" "}
+                          <button
+                            type="button"
+                            onClick={() => setShowReasons((v) => !v)}
+                            className="underline underline-offset-2 hover:no-underline"
+                          >
+                            {showReasons ? "Hide" : "Which ones?"}
+                          </button>
+                        </p>
+                      )}
+                      {showReasons && quarantineReasons.length > 0 && (
+                        <ul className="max-h-40 overflow-y-auto rounded-md border border-border/60 bg-muted/40 px-2 py-1.5 text-[11.5px] text-muted-foreground">
+                          {quarantineReasons.map((r) => (
+                            <li key={r} className="truncate" title={r}>
+                              {r}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {uncertain > 0 && (
+                        <p className="text-muted-foreground">
+                          {uncertain} borderline — may be dropped for dropped frames.
+                        </p>
+                      )}
+                      {unmeasured > 0 && (
+                        <p className="text-muted-foreground">
+                          {unmeasured} not measured for camera quality (recorded before
+                          this check existed) — these could still be dropped.
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
               )}

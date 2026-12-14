@@ -770,6 +770,40 @@ export function getLibrary(baseUrl: string, fetcher: Fetcher): Promise<Library> 
  *  a read-only view of what the robot has recorded and where it is in its journey
  *  to the cloud. `status`: PROMOTED = in your cloud; PENDING_UPLOAD/FINALIZING =
  *  in flight; FAILED/PROMOTION_FAILED = needs attention. */
+/** One camera's measured behaviour over one recording, from the assembly
+ *  quarantine gate run at promotion time (backend datasets/camera_quality.py).
+ *
+ *  `max_gap_s` is the number the gate quarantines on. `ends_early_s` covers the
+ *  failure the gap rule is structurally blind to: a camera that simply STOPS
+ *  clips the whole episode to the shortest stream with no gap at all. */
+export interface CameraStat {
+  fps?: number | null;
+  frames: number;
+  max_gap_s: number;
+  drop_ticks: number;
+  starts_late_s?: number | null;
+  ends_early_s?: number | null;
+}
+
+/** Per-camera recording quality. Deliberately NOT a single "good for training"
+ *  boolean: the verdict is a function of (recording x chosen cameras x dataset
+ *  tick x crop params) and only the first is known when a recording uploads, so
+ *  the numbers are stored per camera and folded over whatever cameras are
+ *  ticked. `cameraQualityVerdict` in nori/remote/cameraQuality.ts does that fold
+ *  and mirrors the backend's `camera_quality.verdict_for`, which is the
+ *  reference implementation.
+ *
+ *  `tick_hz` is the grid these were measured on; a dataset assembled at a
+ *  different tick moves a gap by under one tick interval (~33 ms at 30 Hz). */
+export interface CameraQuality {
+  tick_hz: number;
+  ticks: number;
+  union_drop_ticks?: number;
+  cropped?: boolean;
+  gate?: { max_gap_s?: number; max_drop_fraction?: number };
+  cameras: Record<string, CameraStat>;
+}
+
 export interface RawBundleEntry {
   session_id: string;
   recording_metadata?: {
@@ -827,6 +861,11 @@ export interface RawBundleEntry {
    *  NOT the same as meta.json.tags, which is machine-written provenance
    *  ("nori:collection:…", "aspire_task:…") and never surfaces here. */
   tag_ids?: string[];
+  /** Per-camera quality measured at promotion by running the real assembly
+   *  quarantine gate. **Absent means UNMEASURED, never "fine"** — every
+   *  recording promoted before this shipped has none until a backfill runs, and
+   *  any episode the measurement could not read reports none too. */
+  camera_quality?: CameraQuality | null;
 }
 
 /** One of the owner's recording tags (migration 067). `color` is a palette
@@ -1046,6 +1085,20 @@ export function estimateAssembly(
    *  is the total number of episodes the manifests describe. */
   included_episode_count?: number;
   excluded_episode_count?: number;
+  /** Of the recordings the camera choice KEEPS, how many the quarantine gate
+   *  would then throw out for camera dropouts — so the modal can say "41 of 53"
+   *  before dispatching a job that runs for hours, instead of after.
+   *
+   *  Three counts, not one, because they mean different things: `unmeasured`
+   *  recordings are NOT known to be fine, and `uncertain` ones are cases the
+   *  drop-fraction bound genuinely cannot decide. Absent on an older backend. */
+  predicted_quarantine_count?: number;
+  predicted_uncertain_count?: number;
+  unmeasured_count?: number;
+  /** One line per predicted exclusion, naming the recording and the camera.
+   *  NOT truncated — the assembly DONE note caps its skip list at five, which
+   *  is what made job f0e20728's twelve skips unexplainable after the fact. */
+  predicted_quarantine_reasons?: string[];
 }> {
   return noriRequest(baseUrl, fetcher, "/nori/datasets/assemble/estimate", {
     method: "POST",

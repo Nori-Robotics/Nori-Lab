@@ -54,6 +54,8 @@ saved port→role mapping is stale and the camera needs re-identifying. See
 
 ## Camera Calibration
 
+See [A3 camera calibration](/a3/calibration/#cameras) for phone and printed checkerboard setup, capture, and validation.
+
 ## ReSpeaker {#nori_respeaker}
 
 `nori_respeaker` — Microphone capture and speaker playback.

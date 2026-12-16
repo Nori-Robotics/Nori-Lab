@@ -85,9 +85,9 @@ export function AssembleModal({
   // roughness from one inverse-rendering pass on a GPU).
   // Idle cropping. Default ON: an agent take is ~75-80% the robot holding
   // still while the model thinks, and training on that teaches it to hold pose.
-  // Off keeps every recorded frame. The backend defaults to the same thing, so
-  // this control changes behaviour only when the user turns it off.
+  // The left-arm splice can run independently or after the idle crop.
   const [idleCrop, setIdleCrop] = useState(true);
+  const [leftArmSplice, setLeftArmSplice] = useState(false);
   const [deriveMaps, setDeriveMaps] = useState<Set<string>>(new Set());
   const [videoProcessing, setVideoProcessing] = useState<Set<string>>(new Set());
   // Any GPU post-processing selected? Drives whether the estimate splits into
@@ -227,6 +227,7 @@ export function AssembleModal({
         mapCameras,
         cameras: cameras ? [...cameras] : [],
         idleCrop,
+        leftArmSplice,
       });
       // Poll to terminal. The heavy work runs in an ephemeral cloud job, so this
       // can take a few minutes; keep polling until DONE/FAILED.
@@ -256,7 +257,7 @@ export function AssembleModal({
       setError(e instanceof Error ? e.message : String(e));
       setPhase("error");
     }
-  }, [mode, targetId, name, sources, idleCrop, deriveMaps, videoProcessing, mapScope, baseUrl, fetchWithHeaders, onClose, onDone]);
+  }, [mode, targetId, name, sources, idleCrop, leftArmSplice, deriveMaps, videoProcessing, mapScope, baseUrl, fetchWithHeaders, onClose, onDone]);
 
   const running = phase === "running";
 
@@ -385,9 +386,26 @@ export function AssembleModal({
                 <div>
                   <p className="font-semibold text-nori-h14131a">Cut out the waiting</p>
                   <p className="text-sm text-muted-foreground">
-                    {idleCrop
-                      ? "Keeps the stretches where the robot was actually being driven and drops the rest — typically about a fifth of a recording survives. Nothing the robot was commanded to do is ever removed."
-                      : "Keeps every recorded frame, including the time the robot spent holding still waiting for the model. Datasets come out several times larger and teach the policy to wait."}
+                    Removes long idle stretches before any splicing. This step keeps
+                    commanded intervals, even when the robot holds still.
+                  </p>
+                </div>
+              </label>
+
+              <label className="mt-3 flex cursor-pointer items-start gap-3 rounded-xl border border-border px-3.5 py-3 transition hover:border-nori-h14131a/40">
+                <input
+                  type="checkbox"
+                  checked={leftArmSplice}
+                  onChange={(e) => setLeftArmSplice(e.target.checked)}
+                  className="mt-1"
+                />
+                <div>
+                  <p className="font-semibold text-nori-h14131a">Splice left arm and lift</p>
+                  <p className="text-sm text-muted-foreground">
+                    Keeps the first frame and each change in measured or commanded
+                    position of the left arm, gripper or lift. Removes steady holds
+                    and right-arm-only motion. Skips episodes without recorded joint commands.
+                    {mode === "append" && " Only affects newly added episodes."}
                   </p>
                 </div>
               </label>

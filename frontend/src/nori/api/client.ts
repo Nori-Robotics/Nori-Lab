@@ -1018,11 +1018,10 @@ export function assembleDataset(
      *  backend to derive the set from the first episode of the first recording,
      *  which is only safe when every selected recording has the same cameras. */
     cameras?: string[];
-    /** Crop the idle stretches out of each episode. Defaults to TRUE, matching
-     *  the backend; pass false to keep every recorded frame. Unlike the three
-     *  options above, this one is acted on during THIS assembly rather than
-     *  being stored for a later processing pass. */
+    /** Remove idle stretches before optional frame-by-frame splicing. */
     idleCrop?: boolean;
+    /** Keep changes in measured or commanded left-arm, gripper and lift position. */
+    leftArmSplice?: boolean;
   }
 ): Promise<{ assembly_job_id: string; status: string }> {
   return noriRequest(baseUrl, fetcher, "/nori/datasets/assemble", {
@@ -1040,6 +1039,7 @@ export function assembleDataset(
       // records what was actually chosen instead of leaving it to be inferred
       // from an absent field.
       idle_crop: args.idleCrop ?? true,
+      left_arm_splice: args.leftArmSplice ?? false,
     },
     action: "Assemble dataset",
   });

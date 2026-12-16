@@ -132,6 +132,9 @@ export function aspireApi(baseUrl: string, fetcher: Fetcher) {
     deleteHarness: (id: string) =>
       req<{ deleted: boolean; harness_id: string; versions: number }>(
         `/nori/aspire/harnesses/${encodeURIComponent(id)}`, { method: "DELETE", action: "Delete the harness" }),
+    deleteHarnessRevision: (id: string, revision: number) =>
+      req<{ deleted: boolean; harness_id: string; revision: number }>(
+        `/nori/aspire/harnesses/${encodeURIComponent(id)}/revisions/${revision}`, { method: "DELETE", action: "Delete the harness revision" }),
     syncHarnesses: (body: { after?: string | null; limit?: number }) =>
       req<{ tasks: number; stored: number; next: string | null }>(
         "/nori/aspire/harnesses/sync", { method: "POST", body, action: "Store past runs' harnesses" }),

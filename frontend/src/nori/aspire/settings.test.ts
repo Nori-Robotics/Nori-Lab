@@ -239,6 +239,13 @@ describe("the account's harness library", () => {
     const busy = renderToStaticMarkup(createElement(HarnessList, { ...base, confirmingDelete: line().id, deleting: line().id, lines: [line()] }));
     expect(busy).toContain("Deleting…");
     expect(busy).not.toContain(">Delete permanently</button>");
+    const revision = line().revisions[0];
+    expect(listed).toContain(`aria-label="Delete r${revision.revision} of BOX BEST"`);
+    const deletingRevision = renderToStaticMarkup(createElement(HarnessList, {
+      ...base, confirmingDelete: revision.id, lines: [line()],
+    }));
+    expect(deletingRevision).toContain(`Confirm deleting r${revision.revision} of BOX BEST`);
+    expect(deletingRevision).not.toContain("and its 2 versions");
     const noDelete = renderToStaticMarkup(createElement(HarnessList, { ...base, onAskDelete: undefined, lines: [line()] }));
     expect(noDelete).not.toContain("Delete BOX BEST");
   });

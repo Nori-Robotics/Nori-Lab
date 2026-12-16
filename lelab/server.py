@@ -1562,6 +1562,8 @@ class NoriAssembleBody(BaseModel):
     mode: str = "new"
     target_dataset_session_id: str | None = None
     name: str | None = None
+    idle_crop: bool = True
+    left_arm_splice: bool = False
 
 
 @app.post("/nori/datasets/assemble")
@@ -1569,7 +1571,10 @@ def nori_assemble_dataset(body: NoriAssembleBody, request: Request):
     """Enqueue assembling recordings into a new dataset or appending to an existing one."""
     client = _nori_client(request)
     return _nori_proxy(
-        lambda: client.assemble_dataset(body.sources, body.mode, body.target_dataset_session_id, body.name)
+        lambda: client.assemble_dataset(
+            body.sources, body.mode, body.target_dataset_session_id, body.name,
+            idle_crop=body.idle_crop, left_arm_splice=body.left_arm_splice,
+        )
     )
 
 

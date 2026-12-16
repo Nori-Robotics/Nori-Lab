@@ -719,6 +719,9 @@ class NoriClient:
         mode: str = "new",
         target_dataset_session_id: str | None = None,
         name: str | None = None,
+        *,
+        idle_crop: bool = True,
+        left_arm_splice: bool = False,
     ) -> dict[str, Any]:
         """POST /datasets/assemble — enqueue an assembly of the given recordings into
         a NEW dataset or APPEND them to an existing one. Returns {assembly_job_id,
@@ -731,6 +734,8 @@ class NoriClient:
                 "mode": mode,
                 "target_dataset_session_id": target_dataset_session_id,
                 "name": name,
+                "idle_crop": idle_crop,
+                "left_arm_splice": left_arm_splice,
             },
         )
 

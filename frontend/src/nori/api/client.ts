@@ -623,14 +623,25 @@ export interface Library {
   unlinked_policies: LibraryPolicy[];
 }
 
-/** PATCH /nori/datasets/upload/{id} — rename an upload (owner-private label). */
+/** PATCH /nori/datasets/upload/{id} — rename an upload (owner-private label).
+ *
+ *  Uses noriUploadRequest, NOT noriRequest: the gated variant refuses every
+ *  path under /nori/datasets/upload on the hosted site with "This action needs
+ *  the Nori desktop app", which made renaming a recording in My Stuff
+ *  impossible on the web. That gate exists for the DESKTOP repo_id upload flow,
+ *  where the proxy reads a dataset off local disk — but renaming is plain
+ *  owner-scoped work on a row (backend `rename_upload` is
+ *  get_current_customer-scoped, 404s on another account's session and 409s on a
+ *  locked one), with nothing local about it. `getUploadSession` already reaches
+ *  this exact path ungated, so the GET worked on hosted while only the PATCH
+ *  was blocked. */
 export function renameUploadLabel(
   baseUrl: string,
   fetcher: Fetcher,
   sessionId: string,
   label: string
 ): Promise<SessionRow> {
-  return noriRequest<SessionRow>(
+  return noriUploadRequest<SessionRow>(
     baseUrl,
     fetcher,
     `/nori/datasets/upload/${encodeURIComponent(sessionId)}`,
@@ -759,6 +770,40 @@ export function getLibrary(baseUrl: string, fetcher: Fetcher): Promise<Library> 
  *  a read-only view of what the robot has recorded and where it is in its journey
  *  to the cloud. `status`: PROMOTED = in your cloud; PENDING_UPLOAD/FINALIZING =
  *  in flight; FAILED/PROMOTION_FAILED = needs attention. */
+/** One camera's measured behaviour over one recording, from the assembly
+ *  quarantine gate run at promotion time (backend datasets/camera_quality.py).
+ *
+ *  `max_gap_s` is the number the gate quarantines on. `ends_early_s` covers the
+ *  failure the gap rule is structurally blind to: a camera that simply STOPS
+ *  clips the whole episode to the shortest stream with no gap at all. */
+export interface CameraStat {
+  fps?: number | null;
+  frames: number;
+  max_gap_s: number;
+  drop_ticks: number;
+  starts_late_s?: number | null;
+  ends_early_s?: number | null;
+}
+
+/** Per-camera recording quality. Deliberately NOT a single "good for training"
+ *  boolean: the verdict is a function of (recording x chosen cameras x dataset
+ *  tick x crop params) and only the first is known when a recording uploads, so
+ *  the numbers are stored per camera and folded over whatever cameras are
+ *  ticked. `cameraQualityVerdict` in nori/remote/cameraQuality.ts does that fold
+ *  and mirrors the backend's `camera_quality.verdict_for`, which is the
+ *  reference implementation.
+ *
+ *  `tick_hz` is the grid these were measured on; a dataset assembled at a
+ *  different tick moves a gap by under one tick interval (~33 ms at 30 Hz). */
+export interface CameraQuality {
+  tick_hz: number;
+  ticks: number;
+  union_drop_ticks?: number;
+  cropped?: boolean;
+  gate?: { max_gap_s?: number; max_drop_fraction?: number };
+  cameras: Record<string, CameraStat>;
+}
+
 export interface RawBundleEntry {
   session_id: string;
   recording_metadata?: {
@@ -809,13 +854,108 @@ export interface RawBundleEntry {
    *  (e.g. "all were excluded (episode-0002: camera gap 7.2s)"). null when the
    *  latest attempt succeeded or is still running — a new attempt clears it. */
   last_assembly_error?: string | null;
+  /** Ids of the owner's tags on this recording (migration 067), sorted. The
+   *  backend always sends an array — never null — so this can be mapped over
+   *  directly. Empty on a deploy where 067 isn't applied yet.
+   *
+   *  NOT the same as meta.json.tags, which is machine-written provenance
+   *  ("nori:collection:…", "aspire_task:…") and never surfaces here. */
+  tag_ids?: string[];
+  /** Per-camera quality measured at promotion by running the real assembly
+   *  quarantine gate. **Absent means UNMEASURED, never "fine"** — every
+   *  recording promoted before this shipped has none until a backfill runs, and
+   *  any episode the measurement could not read reports none too. */
+  camera_quality?: CameraQuality | null;
+}
+
+/** One of the owner's recording tags (migration 067). `color` is a palette
+ *  SLUG, not a hex value — `tagChipClass` in nori/remote/recordingTags.ts owns
+ *  each slug's light and dark rendering, because the app follows the system
+ *  theme and an arbitrary hex is unreadable in one of the two. */
+export interface RecordingTag {
+  id: string;
+  name: string;
+  color: string;
+  /** How many of the owner's recordings carry this tag, so the filter chip can
+   *  show a count without a second request. */
+  recording_count: number;
 }
 
 export interface RobotRecordings {
   bundles: RawBundleEntry[];
+  /** Every tag this account has defined, oldest first. Ships WITH the listing
+   *  so one poll paints the whole Recordings view. */
+  tags?: RecordingTag[];
   /** Episodes recorded but not yet uploaded from the robot; null if unknown
    *  (the robot hasn't reported recently / heartbeat table unavailable). */
   on_robot_pending: number | null;
+}
+
+/** POST /nori/datasets/tags — create a tag. 409 if the name already exists
+ *  (case-insensitively) or the account is at its tag limit. */
+export function createRecordingTag(
+  baseUrl: string,
+  fetcher: Fetcher,
+  name: string,
+  color: string
+): Promise<RecordingTag> {
+  return noriRequest<RecordingTag>(baseUrl, fetcher, "/nori/datasets/tags", {
+    method: "POST",
+    body: { name, color },
+    action: "Create a tag",
+  });
+}
+
+/** PATCH /nori/datasets/tags/{id} — rename and/or recolour a tag. */
+export function updateRecordingTag(
+  baseUrl: string,
+  fetcher: Fetcher,
+  tagId: string,
+  patch: { name?: string; color?: string }
+): Promise<RecordingTag> {
+  return noriRequest<RecordingTag>(
+    baseUrl,
+    fetcher,
+    `/nori/datasets/tags/${encodeURIComponent(tagId)}`,
+    { method: "PATCH", body: patch, action: "Update a tag" }
+  );
+}
+
+/** DELETE /nori/datasets/tags/{id} — remove the tag and its links. No
+ *  recording is touched: only the grouping disappears. */
+export function deleteRecordingTag(
+  baseUrl: string,
+  fetcher: Fetcher,
+  tagId: string
+): Promise<void> {
+  return noriRequest<void>(
+    baseUrl,
+    fetcher,
+    `/nori/datasets/tags/${encodeURIComponent(tagId)}`,
+    { method: "DELETE", action: "Delete a tag" }
+  );
+}
+
+/** POST /nori/datasets/tags/{id}/recordings — add or remove one tag across
+ *  many recordings in a single request. Adding is idempotent (the backend
+ *  upserts), so re-tagging an already-tagged recording is a no-op. */
+export function tagRecordings(
+  baseUrl: string,
+  fetcher: Fetcher,
+  tagId: string,
+  sessionIds: string[],
+  op: "add" | "remove"
+): Promise<{ changed: number; op: string; skipped?: number }> {
+  return noriRequest<{ changed: number; op: string; skipped?: number }>(
+    baseUrl,
+    fetcher,
+    `/nori/datasets/tags/${encodeURIComponent(tagId)}/recordings`,
+    {
+      method: "POST",
+      body: { session_ids: sessionIds, op },
+      action: op === "add" ? "Tag recordings" : "Untag recordings",
+    }
+  );
 }
 
 /** GET /nori/datasets/raw-bundles — the caller's robot recordings for My Stuff. */
@@ -872,6 +1012,12 @@ export function assembleDataset(
      *  estimateAssembly, or the quoted time describes a different job than the
      *  one that runs. */
     mapCameras?: string[];
+    /** Camera roles the DATASET must carry — its LeRobot feature schema, not a
+     *  cost lever like mapCameras above. Episodes missing any of them are
+     *  excluded and reported on the finished job. [] (the default) leaves the
+     *  backend to derive the set from the first episode of the first recording,
+     *  which is only safe when every selected recording has the same cameras. */
+    cameras?: string[];
     /** Crop the idle stretches out of each episode. Defaults to TRUE, matching
      *  the backend; pass false to keep every recorded frame. Unlike the three
      *  options above, this one is acted on during THIS assembly rather than
@@ -889,6 +1035,7 @@ export function assembleDataset(
       derive_maps: args.deriveMaps ?? [],
       video_processing: args.videoProcessing ?? [],
       map_cameras: args.mapCameras ?? [],
+      cameras: args.cameras ?? [],
       // Sent explicitly even when it matches the default, so the job row
       // records what was actually chosen instead of leaving it to be inferred
       // from an absent field.
@@ -919,6 +1066,10 @@ export function estimateAssembly(
     videoProcessing?: string[];
     /** Cameras to derive maps for; [] = all. Cost is per (episode x camera). */
     mapCameras?: string[];
+    /** The dataset's camera schema — mirrors assembleDataset's `cameras`. Sent
+     *  so the modal can show how many episodes the choice keeps BEFORE the job
+     *  is dispatched. */
+    cameras?: string[];
   }
 ): Promise<{
   estimated_seconds: number;
@@ -926,6 +1077,28 @@ export function estimateAssembly(
   processing_seconds?: number | null;
   frame_count: number;
   episode_count: number;
+  /** Camera role -> how many of the selected recordings' episodes have it.
+   *  Absent on a backend older than the camera schema, which is why every
+   *  caller must treat it as optional and fall back to sending no cameras. */
+  cameras?: Record<string, number>;
+  /** What the requested `cameras` would keep and drop, in EPISODES. Their sum
+   *  is the total number of episodes the manifests describe. */
+  included_episode_count?: number;
+  excluded_episode_count?: number;
+  /** Of the recordings the camera choice KEEPS, how many the quarantine gate
+   *  would then throw out for camera dropouts — so the modal can say "41 of 53"
+   *  before dispatching a job that runs for hours, instead of after.
+   *
+   *  Three counts, not one, because they mean different things: `unmeasured`
+   *  recordings are NOT known to be fine, and `uncertain` ones are cases the
+   *  drop-fraction bound genuinely cannot decide. Absent on an older backend. */
+  predicted_quarantine_count?: number;
+  predicted_uncertain_count?: number;
+  unmeasured_count?: number;
+  /** One line per predicted exclusion, naming the recording and the camera.
+   *  NOT truncated — the assembly DONE note caps its skip list at five, which
+   *  is what made job f0e20728's twelve skips unexplainable after the fact. */
+  predicted_quarantine_reasons?: string[];
 }> {
   return noriRequest(baseUrl, fetcher, "/nori/datasets/assemble/estimate", {
     method: "POST",
@@ -934,6 +1107,7 @@ export function estimateAssembly(
       derive_maps: args.deriveMaps ?? [],
       video_processing: args.videoProcessing ?? [],
       map_cameras: args.mapCameras ?? [],
+      cameras: args.cameras ?? [],
     },
     action: "Estimate assembly time",
   });

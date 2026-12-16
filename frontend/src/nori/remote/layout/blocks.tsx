@@ -32,6 +32,7 @@ import RobotUrdfViewer from "@/nori/components/RobotUrdfViewer";
 import { usesStylisedSchematic, displayDescriptor } from "@/nori/robotModels";
 import LeaderSetup from "@/nori/pages/leader-setup";
 import { DatasetCaptureCard } from "@/nori/remote/DatasetCaptureCard";
+import { RobotSoundPicker } from "@/nori/remote/RobotSoundPicker";
 import { PolicyDeployCard } from "@/nori/remote/PolicyDeployCard";
 import { RunOnRobotCloud } from "@/nori/remote/RunOnRobotCloud";
 import { isCloudServeEnabled } from "@/nori/remote/flags";
@@ -483,6 +484,7 @@ export const AudioCard = () => {
   const {
     clipName, stopClip, playClipFile, connected, call, running, connState, m6,
     recordState, joinCall, leaveCall, toggleMute, toggleCamera, volume, setVolume,
+    teleop,
   } = useRemoteUi();
   return (
     <div className={PANEL}>
@@ -529,6 +531,12 @@ export const AudioCard = () => {
           volume={volume} onVolumeChange={setVolume}
         />
       </div>
+      {/* Soundboard Phase 2: play an uploaded clip (My Stuff › Sounds) out of
+          the connected robot's speaker. Lives inside the audio card — it's the
+          same "make sound come out of the robot" surface as clip-to-speaker
+          above. Self-gates (renders nothing unless connected AND the robot
+          advertises play_sound), so disconnected/incapable it adds nothing. */}
+      <RobotSoundPicker teleop={teleop} connected={connected} inline />
     </div>
   );
 };

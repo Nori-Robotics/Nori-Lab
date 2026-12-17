@@ -1022,6 +1022,7 @@ export function assembleDataset(
     idleCrop?: boolean;
     /** Keep changes in measured or commanded left-arm, gripper and lift position. */
     leftArmSplice?: boolean;
+    repairStaleCommands?: boolean;
   }
 ): Promise<{ assembly_job_id: string; status: string }> {
   return noriRequest(baseUrl, fetcher, "/nori/datasets/assemble", {
@@ -1040,6 +1041,7 @@ export function assembleDataset(
       // from an absent field.
       idle_crop: args.idleCrop ?? true,
       left_arm_splice: args.leftArmSplice ?? false,
+      repair_stale_commands: args.repairStaleCommands ?? false,
     },
     action: "Assemble dataset",
   });

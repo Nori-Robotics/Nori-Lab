@@ -1564,6 +1564,7 @@ class NoriAssembleBody(BaseModel):
     name: str | None = None
     idle_crop: bool = True
     left_arm_splice: bool = False
+    repair_stale_commands: bool = False
 
 
 @app.post("/nori/datasets/assemble")
@@ -1574,6 +1575,7 @@ def nori_assemble_dataset(body: NoriAssembleBody, request: Request):
         lambda: client.assemble_dataset(
             body.sources, body.mode, body.target_dataset_session_id, body.name,
             idle_crop=body.idle_crop, left_arm_splice=body.left_arm_splice,
+            repair_stale_commands=body.repair_stale_commands,
         )
     )
 

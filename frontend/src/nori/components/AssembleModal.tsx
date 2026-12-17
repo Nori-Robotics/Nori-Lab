@@ -87,6 +87,7 @@ export function AssembleModal({
   // still while the model thinks, and training on that teaches it to hold pose.
   // The left-arm splice can run independently or after the idle crop.
   const [idleCrop, setIdleCrop] = useState(true);
+  const [repairStaleCommands, setRepairStaleCommands] = useState(false);
   const [leftArmSplice, setLeftArmSplice] = useState(false);
   const [deriveMaps, setDeriveMaps] = useState<Set<string>>(new Set());
   const [videoProcessing, setVideoProcessing] = useState<Set<string>>(new Set());
@@ -227,6 +228,7 @@ export function AssembleModal({
         mapCameras,
         cameras: cameras ? [...cameras] : [],
         idleCrop,
+        repairStaleCommands,
         leftArmSplice,
       });
       // Poll to terminal. The heavy work runs in an ephemeral cloud job, so this
@@ -257,7 +259,7 @@ export function AssembleModal({
       setError(e instanceof Error ? e.message : String(e));
       setPhase("error");
     }
-  }, [mode, targetId, name, sources, idleCrop, leftArmSplice, deriveMaps, videoProcessing, mapScope, baseUrl, fetchWithHeaders, onClose, onDone]);
+  }, [mode, targetId, name, sources, idleCrop, repairStaleCommands, leftArmSplice, deriveMaps, videoProcessing, mapScope, baseUrl, fetchWithHeaders, onClose, onDone]);
 
   const running = phase === "running";
 
@@ -373,6 +375,23 @@ export function AssembleModal({
                   ))}
                 </select>
               )}
+
+              <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-border px-3.5 py-3 transition hover:border-nori-h14131a/40">
+                <input
+                  type="checkbox"
+                  checked={repairStaleCommands}
+                  onChange={(e) => setRepairStaleCommands(e.target.checked)}
+                  className="mt-1"
+                />
+                <div>
+                  <p className="font-semibold text-nori-h14131a">Repair stale commands</p>
+                  <p className="text-sm text-muted-foreground">
+                    Uses measured A3 joint positions until the first verified command for each joint.
+                    Keeps later targets, including gripper squeezes. Leaves unverified joints unchanged.
+                    {mode === "append" && " Only affects newly added episodes."}
+                  </p>
+                </div>
+              </label>
 
               {/* Idle cropping. Ahead of the map/video options on purpose: those
                   ADD layers to the dataset, this decides which frames are IN it. */}

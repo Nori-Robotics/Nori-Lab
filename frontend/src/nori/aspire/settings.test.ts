@@ -70,8 +70,9 @@ describe("agent settings", () => {
     vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ model: "claude-sonnet-5-5", modelSpeed: "fast" }) });
     try { expect(loadSettings().modelSpeed).toBe("standard"); } finally { vi.unstubAllGlobals(); }
   });
-  it("keeps speed under the worker's 0.8 limit", () => {
-    expect(taskFields({ ...DEFAULT_SETTINGS, speed: 1 }).constraints.speed_factor).toBe(0.8);
+  it("allows full speed and keeps speed under the worker's 1.0 limit", () => {
+    expect(taskFields({ ...DEFAULT_SETTINGS, speed: 1 }).constraints.speed_factor).toBe(1);
+    expect(taskFields({ ...DEFAULT_SETTINGS, speed: 1.5 }).constraints.speed_factor).toBe(1);
   });
   it("sends a table height only when one was typed", () => {
     expect(taskFields({ ...DEFAULT_SETTINGS, tableZ: "0.76" }).constraints.table_z).toBe(0.76);

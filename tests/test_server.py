@@ -358,6 +358,8 @@ def test_harness_library_proxy_forwards_each_call(client: TestClient, monkeypatc
     assert r.json()["args"] == [
         {"snapshot": snapshot, "name": "", "task": "", "created_at": "2026-12-03T10:00:00Z"}
     ]
+    r = client.delete("/nori/aspire/harnesses/h1/revisions/2", headers=h)
+    assert r.json() == {"name": "aspire_delete_harness_revision", "args": ["h1", 2]}
     r = client.delete("/nori/aspire/harnesses/h1", headers=h)
     assert r.json() == {"name": "aspire_delete_harness", "args": ["h1"]}
     r = client.post("/nori/aspire/harnesses/sync", json={"after": "2026-12-01T00:00:00+00:00"}, headers=h)

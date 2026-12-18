@@ -639,6 +639,11 @@ class NoriClient:
 
         return self._request("PATCH", f"{API}/aspire/harnesses/{quote(harness_id, safe='')}", json=body)
 
+    def aspire_delete_harness_revision(self, harness_id: str, revision: int) -> dict[str, Any]:
+        from urllib.parse import quote
+
+        return self._request("DELETE", f"{API}/aspire/harnesses/{quote(harness_id, safe='')}/revisions/{int(revision)}")
+
     def aspire_delete_harness(self, harness_id: str) -> dict[str, Any]:
         """Delete a harness and all its versions for good; past runs will not store it again."""
         from urllib.parse import quote
@@ -714,6 +719,10 @@ class NoriClient:
         mode: str = "new",
         target_dataset_session_id: str | None = None,
         name: str | None = None,
+        *,
+        idle_crop: bool = True,
+        left_arm_splice: bool = False,
+        repair_stale_commands: bool = False,
     ) -> dict[str, Any]:
         """POST /datasets/assemble — enqueue an assembly of the given recordings into
         a NEW dataset or APPEND them to an existing one. Returns {assembly_job_id,
@@ -726,6 +735,9 @@ class NoriClient:
                 "mode": mode,
                 "target_dataset_session_id": target_dataset_session_id,
                 "name": name,
+                "idle_crop": idle_crop,
+                "left_arm_splice": left_arm_splice,
+                "repair_stale_commands": repair_stale_commands,
             },
         )
 

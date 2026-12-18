@@ -3,7 +3,7 @@
 import { harnessKind, type PickedHarness } from "./harnesses";
 import type { StartBody } from "./api";
 
-export const SPEED = { min: 0.1, max: 0.8 };
+export const SPEED = { min: 0.1, max: 1.0 };      // worker: executor.py SPEED_RANGE; 1.0 = the robot's joint speed cap
 export const LLM_CALLS = { min: 10, max: 600 };
 export const SECONDS = { min: 60, max: 1800 };
 export const TABLE_Z = { min: 0.3, max: 1.2 };

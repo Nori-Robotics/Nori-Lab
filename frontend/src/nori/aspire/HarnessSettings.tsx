@@ -7,7 +7,7 @@ import { EFFORTS, MODELS, PRIMITIVES, modelSpeeds, type AgentSettings } from "./
 import type { AspireApi } from "./api";
 import {
   HARNESSES_CHANGED, browserHarnesses, browserHarnessesMoved, harnessTitle, moveToAccount, parseHarnessFile, picked,
-  pickerLines, resultsLabel, type LibraryHarness, type PickedHarness,
+  pickerLines, resultsLabel, type HarnessRevision, type LibraryHarness, type PickedHarness,
 } from "./harnesses";
 
 const selectStyle = "min-w-0 max-w-full rounded border border-nori-h14131a/20 bg-transparent px-1 py-0.5";
@@ -39,7 +39,7 @@ export function HarnessSettings({ settings, tune, owner, api, selected, onSelect
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [moving, setMoving] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);   // the harness whose delete awaits a yes
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   // The one-time move is offered until it has fully succeeded in this browser (it is idempotent, so a repeat is harmless).
   const [move, setMove] = useState<{ offered: boolean; local: number }>({ offered: false, local: 0 });
@@ -103,15 +103,20 @@ export function HarnessSettings({ settings, tune, owner, api, selected, onSelect
     }
   }
 
-  async function remove(line: LibraryHarness) {
-    setDeleting(line.id);
+  async function remove(line: LibraryHarness, revision?: HarnessRevision) {
+    setDeleting(revision?.id ?? line.id);
     try {
-      const r = await api!.deleteHarness(line.id);
-      if (selected?.harness_id === line.id) onSelect(null);
-      toast({ title: `Deleted “${line.name}” and its ${r.versions} version${r.versions === 1 ? "" : "s"}.` });
+      if (revision) {
+        await api!.deleteHarnessRevision(line.id, revision.revision);
+        toast({ title: `Deleted r${revision.revision} of “${line.name}”.` });
+      } else {
+        const r = await api!.deleteHarness(line.id);
+        toast({ title: `Deleted “${line.name}” and its ${r.versions} version${r.versions === 1 ? "" : "s"}.` });
+      }
+      if (selected?.harness_id === line.id && (!revision || selected.revision === revision.revision)) onSelect(null);
       await refresh();
     } catch (e) {
-      toast({ title: `Could not delete the harness: ${friendlyErrorMessage(e)}`, variant: "destructive" });
+      toast({ title: `Could not delete ${revision ? "the revision" : "the harness"}: ${friendlyErrorMessage(e)}`, variant: "destructive" });
     } finally { setDeleting(null); setConfirmDelete(null); }
   }
 
@@ -219,8 +224,8 @@ export function HarnessSettings({ settings, tune, owner, api, selected, onSelect
                   loaded={loaded} loadError={loadError} emptyLabel={emptyLabel} onChoose={choose}
                   onCopy={(line, revision) => void copyVersion(line, revision)} onRename={rename}
                   onArchive={(line) => void change(line, { archived: !line.archived })} onToggleArchived={() => setShowArchived(!showArchived)}
-                  confirmingDelete={confirmDelete} deleting={deleting} onAskDelete={(line) => setConfirmDelete(line.id)}
-                  onCancelDelete={() => setConfirmDelete(null)} onDelete={(line) => void remove(line)} />
+                  confirmingDelete={confirmDelete} deleting={deleting} onAskDelete={(line, revision) => setConfirmDelete(revision?.id ?? line.id)}
+                  onCancelDelete={() => setConfirmDelete(null)} onDelete={remove} />
               </PopoverContent>
             </Popover>
           </div>
@@ -259,9 +264,9 @@ interface ListProps {
   onToggleArchived: () => void;
   confirmingDelete?: string | null;
   deleting?: string | null;
-  onAskDelete?: (line: LibraryHarness) => void;
+  onAskDelete?: (line: LibraryHarness, revision?: HarnessRevision) => void;
   onCancelDelete?: () => void;
-  onDelete?: (line: LibraryHarness) => void;
+  onDelete?: (line: LibraryHarness, revision?: HarnessRevision) => void;
 }
 
 /** The picker's list: each harness with its versions, newest first. Archived harnesses can be restored, not started. */
@@ -273,47 +278,56 @@ export function HarnessList({ lines, selected, showArchived, archivedCount, load
     {loadError && <p role="alert" className="p-1.5 text-nori-h8a2f20">Could not load your harnesses: {loadError}</p>}
     {!loadError && loaded && !lines.length && <p className="p-1.5 text-muted-foreground">
       {showArchived ? "No archived harnesses." : "No saved harnesses for this model yet. Each run's harness is saved to your account."}</p>}
-    {lines.map((line) => <div key={line.id} className="border-t py-1">
-      <div className="flex items-center gap-1 px-1.5">
-        <span className="min-w-0 flex-1 truncate font-medium" title={line.task || line.name}>{line.name}</span>
-        {line.robot_serial && <span className="text-muted-foreground">{line.robot_serial}</span>}
-        {!line.archived && <button type="button" aria-label={`Rename ${line.name}`} title="Rename" className={iconButton}
-          onClick={() => onRename(line)}><Pencil size={13} /></button>}
-        <button type="button" aria-label={`${line.archived ? "Restore" : "Archive"} ${line.name}`}
-          title={line.archived ? "Restore" : "Archive (restore it from Archived)"} className={iconButton}
-          onClick={() => onArchive(line)}>
-          {line.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}</button>
-        {onAskDelete && <button type="button" aria-label={`Delete ${line.name}`} title="Delete for good" className={iconButton}
-          disabled={!!deleting} onClick={() => onAskDelete(line)}><Trash2 size={13} /></button>}
-      </div>
-      {confirmingDelete === line.id && <div role="alertdialog" aria-label={`Confirm deleting ${line.name}`}
-        className="mx-1.5 my-1 rounded border border-nori-hb4442e/40 bg-nori-hfbecea p-2 text-nori-h8a2f20">
-        <p>Delete “{line.name}” and its {line.revisions.length} version{line.revisions.length === 1 ? "" : "s"} for good?
-          Runs that used it are kept, and past runs will not bring it back. Archive instead to just hide it.</p>
-        <div className="mt-1.5 flex gap-2">
-          <button type="button" disabled={deleting === line.id} onClick={() => onDelete?.(line)}
-            className="rounded bg-red-600 px-2 py-0.5 font-medium text-white hover:bg-red-700 disabled:opacity-50">
-            {deleting === line.id ? "Deleting…" : "Delete permanently"}</button>
-          <button type="button" disabled={deleting === line.id} onClick={onCancelDelete} className="rounded border px-2 py-0.5 hover:bg-muted">Cancel</button>
+    {lines.map((line) => {
+      const revisionToDelete = line.revisions.find((v) => v.id === confirmingDelete);
+      return <div key={line.id} className="border-t py-1">
+        <div className="flex items-center gap-1 px-1.5">
+          <span className="min-w-0 flex-1 truncate font-medium" title={line.task || line.name}>{line.name}</span>
+          {line.robot_serial && <span className="text-muted-foreground">{line.robot_serial}</span>}
+          {!line.archived && <button type="button" aria-label={`Rename ${line.name}`} title="Rename" className={iconButton}
+            onClick={() => onRename(line)}><Pencil size={13} /></button>}
+          <button type="button" aria-label={`${line.archived ? "Restore" : "Archive"} ${line.name}`}
+            title={line.archived ? "Restore" : "Archive (restore it from Archived)"} className={iconButton}
+            onClick={() => onArchive(line)}>
+            {line.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}</button>
+          {onAskDelete && <button type="button" aria-label={`Delete ${line.name}`} title="Delete for good" className={iconButton}
+            disabled={!!deleting} onClick={() => onAskDelete(line)}><Trash2 size={13} /></button>}
         </div>
-      </div>}
-      {[...line.revisions].reverse().map((v) => {
-        const isSelected = selected?.harness_id === line.id && selected.revision === v.revision;
-        const results = resultsLabel(v.results);
-        return <div key={v.id} className="flex items-center">
-          <button type="button" aria-pressed={isSelected} disabled={line.archived} onClick={() => onChoose(picked(line, v.revision))}
-            className="min-w-0 flex-1 rounded p-1.5 pl-3 text-left hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent aria-pressed:bg-muted">
-            <span className="font-medium">r{v.revision}</span>
-            <span className="text-muted-foreground"> · {v.tool_names.length} tools · {SOURCES[v.source]}
-              {v.created_at && <> · <time dateTime={v.created_at} title={v.created_at}>{when(v.created_at)}</time></>}
-              {results && <> · <span className="text-nori-h14131a">{results}</span></>}</span>
-            {v.tool_names.length > 0 && <span className="block truncate text-muted-foreground">{v.tool_names.join(", ")}</span>}
-          </button>
-          <button type="button" aria-label={`Copy r${v.revision} of ${line.name}`} title="Copy harness JSON"
-            className={iconButton} onClick={() => onCopy(line, v.revision)}><Copy size={13} /></button>
-        </div>;
-      })}
-    </div>)}
+        {(confirmingDelete === line.id || revisionToDelete) && <div role="alertdialog"
+          aria-label={`Confirm deleting ${revisionToDelete ? `r${revisionToDelete.revision} of ` : ""}${line.name}`}
+          className="mx-1.5 my-1 rounded border border-nori-hb4442e/40 bg-nori-hfbecea p-2 text-nori-h8a2f20">
+          {revisionToDelete ? <p>Delete r{revisionToDelete.revision} of “{line.name}” for good?
+            {line.revisions.length === 1 && " This is its last revision, so the harness will also be removed."}
+            {" "}Runs that used this revision are kept.</p> : <p>Delete “{line.name}” and its {line.revisions.length} version{line.revisions.length === 1 ? "" : "s"} for good?
+            Runs that used it are kept, and past runs will not bring it back. Archive instead to just hide it.</p>}
+          <div className="mt-1.5 flex gap-2">
+            <button type="button" disabled={!!deleting} onClick={() => onDelete?.(line, revisionToDelete)}
+              className="rounded bg-red-600 px-2 py-0.5 font-medium text-white hover:bg-red-700 disabled:opacity-50">
+              {deleting ? "Deleting…" : "Delete permanently"}</button>
+            <button type="button" disabled={!!deleting} onClick={onCancelDelete} className="rounded border px-2 py-0.5 hover:bg-muted">Cancel</button>
+          </div>
+        </div>}
+        {[...line.revisions].reverse().map((v) => {
+          const isSelected = selected?.harness_id === line.id && selected.revision === v.revision;
+          const results = resultsLabel(v.results);
+          return <div key={v.id} className="flex items-center">
+            <button type="button" aria-pressed={isSelected} disabled={line.archived} onClick={() => onChoose(picked(line, v.revision))}
+              className="min-w-0 flex-1 rounded p-1.5 pl-3 text-left hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent aria-pressed:bg-muted">
+              <span className="font-medium">r{v.revision}</span>
+              <span className="text-muted-foreground"> · {v.tool_names.length} tools · {SOURCES[v.source]}
+                {v.created_at && <> · <time dateTime={v.created_at} title={v.created_at}>{when(v.created_at)}</time></>}
+                {results && <> · <span className="text-nori-h14131a">{results}</span></>}</span>
+              {v.tool_names.length > 0 && <span className="block truncate text-muted-foreground">{v.tool_names.join(", ")}</span>}
+            </button>
+            <button type="button" aria-label={`Copy r${v.revision} of ${line.name}`} title="Copy harness JSON"
+              className={iconButton} onClick={() => onCopy(line, v.revision)}><Copy size={13} /></button>
+            {onAskDelete && <button type="button" aria-label={`Delete r${v.revision} of ${line.name}`}
+              title={`Delete r${v.revision}`} className={iconButton} disabled={!!deleting}
+              onClick={() => onAskDelete(line, v)}><Trash2 size={13} /></button>}
+          </div>;
+        })}
+      </div>;
+    })}
     {(archivedCount > 0 || showArchived) && <button type="button" className="mt-1 w-full border-t p-1.5 text-left text-muted-foreground hover:bg-muted"
       onClick={onToggleArchived}>{showArchived ? "← Back to harnesses" : `Archived (${archivedCount})`}</button>}
   </>;

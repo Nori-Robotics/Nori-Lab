@@ -70,8 +70,9 @@ describe("agent settings", () => {
     vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ model: "claude-sonnet-5-5", modelSpeed: "fast" }) });
     try { expect(loadSettings().modelSpeed).toBe("standard"); } finally { vi.unstubAllGlobals(); }
   });
-  it("keeps speed under the worker's 0.8 limit", () => {
-    expect(taskFields({ ...DEFAULT_SETTINGS, speed: 1 }).constraints.speed_factor).toBe(0.8);
+  it("allows full speed and keeps speed under the worker's 1.0 limit", () => {
+    expect(taskFields({ ...DEFAULT_SETTINGS, speed: 1 }).constraints.speed_factor).toBe(1);
+    expect(taskFields({ ...DEFAULT_SETTINGS, speed: 1.5 }).constraints.speed_factor).toBe(1);
   });
   it("sends a table height only when one was typed", () => {
     expect(taskFields({ ...DEFAULT_SETTINGS, tableZ: "0.76" }).constraints.table_z).toBe(0.76);
@@ -239,6 +240,13 @@ describe("the account's harness library", () => {
     const busy = renderToStaticMarkup(createElement(HarnessList, { ...base, confirmingDelete: line().id, deleting: line().id, lines: [line()] }));
     expect(busy).toContain("Deleting…");
     expect(busy).not.toContain(">Delete permanently</button>");
+    const revision = line().revisions[0];
+    expect(listed).toContain(`aria-label="Delete r${revision.revision} of BOX BEST"`);
+    const deletingRevision = renderToStaticMarkup(createElement(HarnessList, {
+      ...base, confirmingDelete: revision.id, lines: [line()],
+    }));
+    expect(deletingRevision).toContain(`Confirm deleting r${revision.revision} of BOX BEST`);
+    expect(deletingRevision).not.toContain("and its 2 versions");
     const noDelete = renderToStaticMarkup(createElement(HarnessList, { ...base, onAskDelete: undefined, lines: [line()] }));
     expect(noDelete).not.toContain("Delete BOX BEST");
   });

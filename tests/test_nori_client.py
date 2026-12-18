@@ -219,5 +219,7 @@ def test_assembly_splice_options(monkeypatch):
     monkeypatch.setattr(client, "_request", lambda method, path, json: json)
     default = client.assemble_dataset(["take"])
     assert default["idle_crop"] and not default["left_arm_splice"] and not default["repair_stale_commands"]
-    custom = client.assemble_dataset(["take"], idle_crop=False, left_arm_splice=True, repair_stale_commands=True)
+    custom = client.assemble_dataset(
+        ["take"], idle_crop=False, left_arm_splice=True, repair_stale_commands=True
+    )
     assert custom["left_arm_splice"] and not custom["idle_crop"] and custom["repair_stale_commands"]

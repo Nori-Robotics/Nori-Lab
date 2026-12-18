@@ -1573,8 +1573,12 @@ def nori_assemble_dataset(body: NoriAssembleBody, request: Request):
     client = _nori_client(request)
     return _nori_proxy(
         lambda: client.assemble_dataset(
-            body.sources, body.mode, body.target_dataset_session_id, body.name,
-            idle_crop=body.idle_crop, left_arm_splice=body.left_arm_splice,
+            body.sources,
+            body.mode,
+            body.target_dataset_session_id,
+            body.name,
+            idle_crop=body.idle_crop,
+            left_arm_splice=body.left_arm_splice,
             repair_stale_commands=body.repair_stale_commands,
         )
     )

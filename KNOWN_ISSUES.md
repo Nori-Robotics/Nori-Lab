@@ -49,6 +49,7 @@ grants normally the same day (1005: 6, 0003: 7).
    So the operator is never told, and the robot logs a refusal every 2 s.
 
 **Suggested fix.**
+
 - In `onNack`, when `reason === "unauthorized"` and `detail` names the grant
   (`invalid grant…`, `ExpiredSignatureError`, `no session grant presented`),
   stop the retry loop and report a specific phase (e.g. `grant_expired`).
